@@ -129,6 +129,10 @@ class TestBasics(ApiTestCase):
         # 3.3.0: /system/info is the boot handshake -- one shape for every caller, no inventory
         self.assertNotIn("retention_days", info["settings"])
         self.assertNotIn("pool", info["database"])
+        # Where the token signing key comes from is how a replica mismatch is diagnosed; the key
+        # itself must never appear.
+        self.assertIn(info["settings"]["client_token_key_source"],
+                      ("env", "file", "generated"))
 
         inv = self.get("/api/v1/system/inventory").json()   # anonymous on an empty DB is admin
         self.assertIn("retention_days", inv["settings"])

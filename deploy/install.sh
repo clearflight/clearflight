@@ -187,6 +187,9 @@ except Exception:
     print(secrets.token_urlsafe(48))
 PY
 )"
+  # Deliberately a second, unrelated key: token signatures must not weaken when the credential
+  # key is absent (plain mode), and rotating one must not invalidate the other.
+  TOKEN_KEY="$("$APP_DIR/.venv/bin/python" -c 'import secrets; print(secrets.token_urlsafe(48))')"
   cat > "$ENV_FILE" <<EOF
 # clearflight runtime config (0600, root only)
 CLEARFLIGHT_DATA_DIR=$DATA_DIR
@@ -197,6 +200,11 @@ ${DB_URL:+CLEARFLIGHT_DB_URL=$DB_URL}
 
 # Master key for credential encryption. **Lose it and existing credentials can never be decrypted**; back it up separately.
 CLEARFLIGHT_SECRET_KEY=$SECRET
+
+# Signing key for application API client tokens (`cfc1.…`). Not the credential key: the two are
+# separate so a deployment without `cryptography` still signs with a real secret. Must be the same
+# on every replica, otherwise a token issued by one is rejected by another.
+CLEARFLIGHT_CLIENT_TOKEN_KEY=$TOKEN_KEY
 
 # Ops token: empty = auth disabled (local only). Must be set when exposed externally.
 #CLEARFLIGHT_AUTH_TOKEN=
@@ -211,7 +219,7 @@ CLEARFLIGHT_DEMOTE=true
 CLEARFLIGHT_SCHEDULER_ENABLED=true
 EOF
   chmod 600 "$ENV_FILE"
-  log "    generated $ENV_FILE (with a new CLEARFLIGHT_SECRET_KEY, please back it up)"
+  log "    generated $ENV_FILE (new CLEARFLIGHT_SECRET_KEY and CLEARFLIGHT_CLIENT_TOKEN_KEY, back both up)"
 fi
 
 # ---------------------------------------------------------------- 5 systemd

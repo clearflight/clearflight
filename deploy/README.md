@@ -55,6 +55,7 @@ sudo APP_DIR=/opt/clearflight DATA_DIR=/data/clearflight PORT=8080 ./deploy/inst
 | `CLEARFLIGHT_DATA_DIR` | Data directory (run directory + workspace + logs; **the database is no longer stored here**) |
 | `CLEARFLIGHT_DB_URL` | PostgreSQL connection string; the installer writes one line for you — edit it to point at a managed database |
 | `CLEARFLIGHT_SECRET_KEY` | Master key for credential encryption. **Lose it and the existing credentials can never be decrypted**; back it up separately |
+| `CLEARFLIGHT_CLIENT_TOKEN_KEY` | Signing key for application API client tokens (`cfc1.…`). Independent of the credential key; **must be the same on every replica**, otherwise one replica rejects tokens another just issued |
 | `CLEARFLIGHT_AUTH_TOKEN` | The operations token; mandatory when the service is reachable by others |
 | `CLEARFLIGHT_BACKEND` | `auto` / `ansible` / `local` |
 | `CLEARFLIGHT_DEMOTE` | Whether to drop privileges before executing (true by default; needs the service started as root) |
@@ -115,13 +116,16 @@ pg_dump -Fc "$(grep -oP '(?<=^CLEARFLIGHT_DB_URL=).*' /etc/clearflight/env)" \
 tar czf clearflight-files-$(date +%F).tar.gz /var/lib/clearflight
 
 # 3) the master key (store it separately, never next to the backup)
-grep CLEARFLIGHT_SECRET_KEY /etc/clearflight/env
+grep -E 'CLEARFLIGHT_(SECRET_KEY|CLIENT_TOKEN_KEY)' /etc/clearflight/env
 ```
 
 The database and the local artifacts are a pair: restoring only the database gives evidence with
 run records and no artifact files, restoring only the files gives the opposite.
 
 Data without the key → every credential is unusable; key without the data → meaningless.
+
+The token key protects nothing stored: losing it only invalidates tokens in flight (one hour of
+life), and it can be rotated without touching the database.
 
 ---
 
@@ -134,4 +138,5 @@ Data without the key → every credential is unusable; key without the data → 
 | Every request is 429 | `CLEARFLIGHT_TRUST_PROXY=1` is not set behind the proxy, so rate limiting counts everything as one IP |
 | A step reports permission denied | The execution user and directory ownership: `ls -ld /var/lib/clearflight`; `CLEARFLIGHT_DEMOTE=false` is for debugging only |
 | No credential can be decrypted | `CLEARFLIGHT_SECRET_KEY` changed or was lost — use the one from the backup |
+| A client token works on one replica and 401s on another | `CLEARFLIGHT_CLIENT_TOKEN_KEY` is unset or differs: each instance generated its own (`settings.client_token_key_source` shows `generated`) |
 | Schedules never fire | Is `CLEARFLIGHT_SCHEDULER_ENABLED` true; check the effective settings on the System page |

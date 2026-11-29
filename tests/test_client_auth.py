@@ -242,6 +242,34 @@ class TestTokenFormat(unittest.TestCase):
         for bad in ("", "abc", "cfc1.x.y", "bearer token", None):
             self.assertIsNone(client_token.verify(bad or ""))
 
+    def test_key_source_reports_env_file_or_generated(self):
+        """The handshake field that explains "replica A's token fails on replica B".
+
+        It must also stay read-only: calling it on a deployment that has never issued a token
+        must not create the key file as a side effect.
+        """
+        import shutil
+        import tempfile
+        from unittest import mock
+
+        from clearflight.core import client_token
+        from clearflight.core.config import get_settings
+
+        settings = get_settings()
+        tmpdir = tempfile.mkdtemp()
+        path = Path(tmpdir) / "client_token.key"
+        try:
+            with mock.patch.object(settings, "client_token_key", "configured-secret"):
+                self.assertEqual("env", client_token.key_source())
+            with mock.patch.object(settings, "client_token_key", ""), \
+                    mock.patch.object(type(settings), "client_token_key_path", new=path):
+                self.assertEqual("generated", client_token.key_source())
+                self.assertFalse(path.exists(), "key_source must not create the key")
+                path.write_text("k" * 44, encoding="utf-8")
+                self.assertEqual("file", client_token.key_source())
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
     def test_signing_key_is_not_the_public_constant(self):
         import hashlib
 

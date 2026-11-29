@@ -96,6 +96,28 @@ def reset_token_key_cache() -> None:
     _TOKEN_KEY_CACHE.clear()
 
 
+def key_source() -> str:
+    """Where the signing key comes from -- `env`, `file`, or `generated`.
+
+    Read-only on purpose: the boot handshake calls it, and a health check must not create the
+    key as a side effect. `generated` means nothing is configured, so every process invents its
+    own key on first use -- correct for a single instance, and the reason two replicas that do
+    not share `<data_dir>` reject each other's tokens.
+    """
+    from .config import get_settings
+
+    s = get_settings()
+    if (s.client_token_key or "").strip():
+        return "env"
+    try:
+        path = s.client_token_key_path
+        if path.exists() and path.read_text(encoding="utf-8").strip():
+            return "file"
+    except OSError:
+        pass
+    return "generated"
+
+
 def _key() -> bytes:
     raw = _load_token_key()
     if not raw:

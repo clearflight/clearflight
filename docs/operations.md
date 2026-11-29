@@ -191,6 +191,7 @@ UI (`#/control`, `#/users`); putting them in a file would create two sources of 
 | `CLEARFLIGHT_HOST` / `CLEARFLIGHT_PORT` | `127.0.0.1` / `8899` | Listen address |
 | `CLEARFLIGHT_AUTH_TOKEN` | empty | When set, enables Bearer authentication |
 | `CLEARFLIGHT_SECRET_KEY` | generated and written to `<data>/secret.key` | Credential encryption key (a Fernet key or any passphrase); must match across replicas |
+| `CLEARFLIGHT_CLIENT_TOKEN_KEY` | generated and written to `<data>/client_token.key` | Signing key for application API client tokens (`cfc1.…`); independent of the credential key, must match across replicas |
 | `CLEARFLIGHT_TRUSTED_ROOTS` | empty | Extra file roots allowed for reads and writes (comma separated) |
 | `CLEARFLIGHT_MAX_ACTIVE_RUNS` | `8` | Concurrent run ceiling |
 | `CLEARFLIGHT_MAX_PARALLEL_STEPS` | `4` | Concurrent steps within a stage (min against the layer width after layering) |

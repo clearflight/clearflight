@@ -171,6 +171,7 @@ The only "page ≠ resource" case is `control.js`, which maps to `/control` (the
 ```
 var/
 ├── secret.key           credential encryption key (generated when CLEARFLIGHT_SECRET_KEY is unset)
+├── client_token.key     token signing key (generated when CLEARFLIGHT_CLIENT_TOKEN_KEY is unset)
 ├── logs/                service logs (rotated)
 ├── runs/<run_id>/
 │   ├── run.jsonl        run log

@@ -207,6 +207,31 @@ injectors:
   old_key)` re-encrypts every row (both keys passed explicitly, so the old one still opens the old
   ciphertext) and writes a `credential.rekey` audit entry; it is a service method, not an HTTP route.
 
+### Two keys, two jobs
+
+Encryption and token signing use **different** keys, and that is deliberate:
+
+| Key | Variable | File | Job |
+| --- | --- | --- | --- |
+| Credential key | `CLEARFLIGHT_SECRET_KEY` | `<data_dir>/secret.key` | Encrypts credential values at rest (Fernet, or PBKDF2 over a passphrase) |
+| Token key | `CLEARFLIGHT_CLIENT_TOKEN_KEY` | `<data_dir>/client_token.key` | HMAC signature of application API tokens (`cfc1.…`) |
+
+They are not interchangeable. A single shared key would mean that a deployment without
+`cryptography` — the plain-mode case, where there is no credential key at all — also had no token
+key; the old behaviour then signed with a public constant, and anyone could mint a token. The token
+key therefore has no fallback branch: it is random bytes used as an HMAC secret, produced with the
+standard library on first use and written `0600`.
+
+- **Single instance**: leaving it unset is fine; `<data_dir>/client_token.key` appears on first use.
+- **Multiple replicas or workers**: set `CLEARFLIGHT_CLIENT_TOKEN_KEY` explicitly, to the same value
+  everywhere. Otherwise each process generates its own key and a token issued by one is rejected by
+  another — intermittent 401s that look like a client bug. The boot handshake reports
+  `settings.client_token_key_source` as `env` / `file` / `generated`, so a mismatch is visible
+  without guesswork.
+- **Rotating** the token key invalidates every issued token at once, with nothing to migrate: tokens
+  live one hour, so the cost is a single reissue. The credential key is the opposite — rotate it and
+  old ciphertext fails loudly on a `key_id` mismatch until `rekey()` re-encrypts.
+
 ### Redaction and on-disk protection
 
 Decryption happens only in service-layer memory. At run start every secret used by the run is

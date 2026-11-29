@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import PlainTextResponse
 
 from ... import __version__
+from ...core import client_token
 from ...core.config import Settings, get_settings
 from ...core.db import DatabaseError, db_stats, schema_version
 from ...core.security import Principal
@@ -90,6 +91,19 @@ _HANDSHAKE_SETTINGS = ("backend", "auth_required", "credential_secret_configured
 _HANDSHAKE_BACKEND = ("mode", "effective")
 
 
+def _handshake_settings(settings: Settings) -> Dict[str, Any]:
+    """The `settings` half of the handshake: the allow-list plus facts derived per request.
+
+    `client_token_key_source` (`env` / `file` / `generated`) answers the one question behind
+    "replica A's token is rejected by replica B": are they signing with the same key? It is
+    derived here rather than in `Settings.public_dict()` because `core.config` must not import
+    `core.client_token`, and it is not a secret -- the key itself never leaves the process.
+    """
+    data = {k: v for k, v in settings.public_dict().items() if k in _HANDSHAKE_SETTINGS}
+    data["client_token_key_source"] = client_token.key_source()
+    return data
+
+
 @router.get("/info", response_model=SystemInfoOut, summary="Service handshake")
 def info(repos: Repositories = Depends(get_repositories),
          settings: Settings = Depends(get_settings)) -> SystemInfoOut:
@@ -105,8 +119,10 @@ def info(repos: Repositories = Depends(get_repositories),
     remembering to extend a filter.
 
     What stays: `version` and `backend.effective` (the top bar prints the backend and a
-    failing run report needs the build), `auth_required` and
-    `credential_secret_configured` (the login flow depends on them), `schema_version`
+    failing run report needs the build), `auth_required`,
+    `credential_secret_configured` and `client_token_key_source` (the login flow depends on
+    them, and the last one is how an operator sees that two replicas are signing with
+    different keys), `schema_version`
     (`/system/health` serves it anonymously anyway), and `enabled` / `writable` for
     credentials, which answer "can I save a secret here". The shell calls this on every
     boot for `state.system`, so it cannot answer 403.
@@ -115,7 +131,7 @@ def info(repos: Repositories = Depends(get_repositories),
     backend = BackendOut(**get_engine().backend_info()).model_dump()
     return SystemInfoOut(
         service={"name": "clearflight", "version": APP_VERSION},
-        settings={k: v for k, v in settings.public_dict().items() if k in _HANDSHAKE_SETTINGS},
+        settings=_handshake_settings(settings),
         backend={k: v for k, v in backend.items() if k in _HANDSHAKE_BACKEND},
         database={"schema_version": schema_version(repos.pool)},
         credentials={"enabled": bool(crypto.get("enabled")),

@@ -19,6 +19,18 @@ The number is renumbered rather than continued because `3.x` claimed two major v
 never had a public user — a first public release opening at `3.4.5` would make every reader ask what
 they had missed.
 
+### The second key
+
+Application API tokens (`cfc1.…`) are signed with `CLEARFLIGHT_CLIENT_TOKEN_KEY`, which is separate
+from the credential key on purpose (see `docs/credentials.md`). Nothing breaks on upgrade:
+
+- a fresh install gets both keys written into `/etc/clearflight/env` by `install.sh`;
+- an existing installation keeps its env file untouched, so the variable stays unset and a key is
+  generated into `<data_dir>/client_token.key` on first use;
+- **only replicas (or multi-worker) deployments must set it by hand**, to the same value on every
+  instance. Otherwise each process signs with its own key and tokens fail across instances; the
+  handshake reports `settings.client_token_key_source = generated` when that is the case.
+
 ## How an upgrade runs
 
 `deploy/install.sh` is the upgrade, not only the first install: it refreshes the code and the
