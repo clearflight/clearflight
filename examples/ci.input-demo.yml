@@ -1,0 +1,84 @@
+# Manual input gate (step.inputs) example
+#
+# Run it from the Web UI: start the workflow, and when the confirm step turns `manual`, fill the
+# form on the run detail page and submit -- that both stores the values and releases the gate.
+#
+# Note: manual gate state lives in memory of the process hosting the run, so the submission has to
+# reach that same process -- which the UI does by construction. There is no separate client.
+#
+# concept: once a step declares `inputs`, the run **stops there and waits for the user to fill the form**
+# (like a Jenkins input step). The submitted values are:
+#   1. stored in run_contexts (scope=input), isolated by (stage, step), so same-named fields in
+#      different steps never collide;
+#   2. injected into the template context, so this step and downstream steps can use `{{ inputs.* }}`.
+#
+# Two ways to reference them:
+#   - fully-qualified (always works): {{ inputs['<stage>/<step>'].<key> }}
+#   - shorthand (when the step name is unique in the workflow): {{ inputs.<step>.<key> }}
+#
+# What to look at:
+#   1. deploy/confirm stops and waits for version + env -- nothing proceeds until you fill them
+#   2. record uses the fully-qualified `{{ inputs['deploy/confirm'].version }}`
+#   3. notify uses the shorthand `{{ inputs.confirm.version }}` (confirm is unique)
+#   4. The two same-named `version` fields belong to confirm / hotfix and never bleed into each other
+name: input-demo
+trigger: auto
+description: The step.inputs manual gate — fill the form, store it isolated, reference it across steps
+version: "1"
+
+vars:
+  app: sample-app
+
+stages:
+  - name: deploy
+    display: Deploy
+    steps:
+      - name: confirm
+        module: debug
+        description: Release confirmation gate — stops and waits for the version and target environment
+        inputs:
+          - key: version
+            label: Release version
+            type: string
+            required: true
+            pattern: '^\d+\.\d+\.\d+$'
+            placeholder: "1.2.3"
+            help: A semantic version such as 1.2.3
+          - key: env
+            label: Target environment
+            type: choice
+            choices: [staging, prod]
+            default: staging
+          - key: skip_tests
+            label: Skip the regression tests
+            type: bool
+            default: false
+        args:
+          msg: "Confirm the release of {{ app }} {{ inputs.confirm.version }} -> {{ inputs.confirm.env }} (skip_tests={{ inputs.confirm.skip_tests }})"
+
+      - name: record
+        module: debug
+        description: Record the confirmed version — the fully-qualified form
+        needs: [confirm]
+        args:
+          msg: "Release recorded: version={{ inputs['deploy/confirm'].version }} env={{ inputs['deploy/confirm'].env }}"
+
+      - name: hotfix
+        module: debug
+        description: A second gate whose field is also called version, but which belongs to this step, so they do not collide
+        needs: [record]
+        inputs:
+          - key: version
+            label: Hotfix version
+            type: string
+            required: true
+            help: This version and confirm's version are two independent fields
+        args:
+          msg: "Hotfix version={{ inputs.hotfix.version }}; the release version stays {{ inputs['deploy/confirm'].version }}"
+
+      - name: notify
+        module: debug
+        description: Summary — the shorthand and the fully-qualified form each read their own value
+        needs: [hotfix]
+        args:
+          msg: "Notify: release {{ inputs.confirm.version }} ({{ inputs['deploy/confirm'].env }}), hotfix {{ inputs.hotfix.version }}"

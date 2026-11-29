@@ -1,0 +1,51 @@
+# P1-3 / P1-2 example: retry backoff, workflow-level timeout, failure notification
+#
+# Trigger one failure and observe:
+#   1) exponential backoff retry (1s -> 2s -> 4s, capped at 5s)
+#   2) still failing after 5 attempts -> the run ends as failed
+#   3) the failure event is pushed to the webhook per the notify config
+#
+# To verify the webhook locally:
+#   python3 -m http.server 8899          # or nc -l 8899
+#   Set CLEARFLIGHT_NOTIFY_WEBHOOK=http://127.0.0.1:8899/clearflight, then start the workflow from the Runs page.
+
+name: retry-timeout-notify
+description: Retry back-off, the workflow total timeout and the failure notification exit
+
+# workflow-level total timeout: on expiry it winds down as a cancellation, the run ends as timed_out
+timeout: 600
+
+# Notification egress: dispatched by event after the run (workflow level merged with global CLEARFLIGHT_NOTIFY_*)
+notify:
+  - channel: webhook
+    url: "http://127.0.0.1:8899/clearflight"
+    "on": [failure, recovered]
+    headers:
+      X-Source: clearflight
+  # Email channel example (requires CLEARFLIGHT_NOTIFY_SMTP_*:
+  #   CLEARFLIGHT_NOTIFY_SMTP_HOST / PORT / USER / PASSWORD / FROM)
+  # - channel: email
+  #   to: ["devops@example.com"]
+  #   on: [failure]
+
+stages:
+  - name: build
+    steps:
+      # Exponential backoff retry: 1s, 2s, 4s, 5s (max_delay caps it)
+      - name: flaky-build
+        module: shell
+        args:
+          cmd: "if [ ! -f /tmp/clearflight-ok ]; then touch /tmp/clearflight-ok; exit 1; fi"
+        retries: 4
+        retry_delay: 1.0
+        retry_backoff: exponential
+        retry_max_delay: 5.0
+        retry_jitter: 0.2          # ±20% jitter so a batch of tasks does not retry in lockstep
+
+  - name: verify
+    needs: [build]
+    steps:
+      - name: check
+        module: command
+        args: { cmd: "echo verified" }
+        timeout: 30                # step-level timeout still applies independently

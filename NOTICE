@@ -1,0 +1,67 @@
+ClearFlight
+Copyright 2026 The ClearFlight authors
+
+This product is licensed under the Apache License, Version 2.0. The full text is in the
+LICENSE file in this directory. See https://www.apache.org/licenses/LICENSE-2.0.
+
+Unless required by applicable law or agreed to in writing, software distributed under the
+License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+either express or implied.
+
+--------------------------------------------------------------------------------
+Third-party components
+--------------------------------------------------------------------------------
+
+The components below are NOT bundled in this repository and NOT included in release
+archives. They are installed separately by whoever deploys this software, from
+requirements.txt. They are listed here because they are part of the runtime.
+
+  Component        Tested with   License                  How this project uses it
+  ---------------  ------------  -----------------------  --------------------------------------------
+  ansible-core     2.19.13       GPL-3.0-or-later         Executed as a separate program
+                                                            (`ansible-playbook`), spawned by
+                                                            ansible-runner. Never imported into
+                                                            this project's process.
+  ansible-runner   2.4.3         Apache-2.0               Imported as a Python library and called
+                                                            in-process (ansible_runner.run).
+  FastAPI          0.128.2       MIT                      Web framework.
+  Starlette        (transitive)  BSD-3-Clause             ASGI toolkit.
+  Uvicorn          0.40.0        BSD-3-Clause             ASGI server.
+  PyYAML           6.0.3         MIT                      YAML parsing.
+  Jinja2           3.1.6         BSD-3-Clause             Workflow templating.
+  ruamel.yaml      0.19.1        MIT                      Comment-preserving YAML round-trip.
+  cryptography     46.0.4        Apache-2.0 OR BSD-3-Clause  Credential encryption (Fernet).
+  pydantic         (transitive)  MIT                      Request/response models.
+  psycopg          3.3.7         LGPL-3.0-or-later        PostgreSQL driver. Imported as a
+                                 (with exceptions)        library; the binary wheel bundles
+                                                          libpq (PostgreSQL licence). Used
+                                                          unmodified, linked dynamically -- no
+                                                          source from this project is combined
+                                                          into it.
+
+The GPL-3.0-or-later notice for ansible-core applies only to ansible-core itself. This project
+does not distribute ansible-core, does not link against it, and does not modify it, so its
+copyleft terms do not extend to this project's code. If you redistribute ansible-core yourself
+(for example inside a container image), you are responsible for complying with its license,
+including making the corresponding source available.
+
+--------------------------------------------------------------------------------
+Ansible module utilities
+--------------------------------------------------------------------------------
+
+Files in modules/ import `ansible.module_utils.basic` in order to run as Ansible modules. The
+module_utils namespace is distributed by ansible-core under the BSD-2-Clause license precisely
+so that third-party modules keep their own copyright and may choose their own license. See
+`licenses/simplified_bsd.txt` inside ansible-core. Those imports therefore do not make the
+modules in this repository subject to the GPL.
+
+--------------------------------------------------------------------------------
+Trademarks
+--------------------------------------------------------------------------------
+
+"Ansible" and the Ansible logo are registered trademarks of Red Hat, Inc. in the United States
+and other countries. "Red Hat" is a registered trademark of Red Hat, Inc.
+
+This project is not affiliated with, endorsed by, or sponsored by Red Hat, Inc. The name is used
+only to describe what the software runs. All other product names, logos, and brands are property
+of their respective owners and are used for identification purposes only.

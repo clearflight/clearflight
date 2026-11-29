@@ -1,0 +1,2150 @@
+/* ============================================================
+   Component layer: buttons / cards / status / tables / logs / artifacts / feedback
+   ============================================================ */
+
+/* ---------------------------------------------------------------- Buttons */
+
+/* Buttons come in three levels, and a screen shows only one solid button (usually "Release"):
+   primary = solid brand colour (the single primary action)
+   .btn    = light grey ground, no border (secondary: history / refresh / re-run)
+   ghost   = text only (tertiary; almost never inside a card)
+   All three used to be "white + 1px border", so three side by side had no hierarchy. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 var(--sp-4);
+  border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: var(--bg-inset); color: var(--fg-default);
+  font-size: var(--fs-md); font-weight: var(--fw-medium);
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease),
+              color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  white-space: nowrap;
+}
+.btn:hover { background: var(--bd-subtle); text-decoration: none; }
+.btn:active { background: var(--bd-default); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+
+.btn--primary {
+  background: var(--brand-cta); border-color: var(--brand-cta); color: var(--fg-on-brand);
+  font-weight: var(--fw-semibold);
+  box-shadow: 0 1px 2px rgba(21, 158, 145, .28);
+}
+.btn--primary:hover { background: var(--brand-cta-hover); border-color: var(--brand-cta-hover); }
+
+.btn--danger { background: var(--failed-bg); border-color: transparent; color: var(--failed-fg); }
+.btn--danger:hover { background: var(--failed-bd); border-color: transparent; }
+
+.btn--ghost { background: transparent; border-color: transparent; color: var(--fg-muted); }
+.btn--ghost:hover { background: var(--bg-inset); color: var(--fg-strong); }
+
+/* "✓ Current default" is a status marker that can no longer be clicked: keep the brand colour so disabled's .45 opacity does not wash it out */
+.btn--ghost.is-default:disabled { opacity: 1; color: var(--brand-600); background: transparent; cursor: default; }
+
+/* UI-P1-3: loading state while an async action waits (used with Modal's setBusy) */
+.btn.is-loading { cursor: progress; }
+.btn.is-loading::before {
+  content: ''; width: 12px; height: 12px; flex: none;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  animation: btn-spin .6s linear infinite;
+}
+.btn.is-loading:disabled { opacity: .75; }
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+
+.btn--sm { height: 26px; padding: 0 10px; font-size: var(--fs-sm); }
+.btn--icon { width: 32px; padding: 0; }
+.btn--icon.btn--sm { width: 26px; }
+
+.btn-group { display: inline-flex; }
+.btn-group .btn { border-radius: 0; margin-left: -1px; }
+.btn-group .btn:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); margin-left: 0; }
+.btn-group .btn:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+
+/* ---------------------------------------------------------------- Forms */
+
+.field { display: flex; flex-direction: column; gap: var(--sp-2); }
+/* inline-flex so the "?" that carries the explanation sits on the label's baseline instead of
+   dropping to a line of its own; forms read as labels + inputs, not labels + paragraphs */
+.field__label {
+  display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--fg-muted);
+}
+.field__hint { font-size: var(--fs-xs); color: var(--fg-subtle); }
+
+/* ---------------------------------------------------------------- Field help (the "?" icon)
+
+   One grey line under every control stacked into a wall of text (see the release dialog).
+   The explanation lives behind this icon now: hover, keyboard focus, or a tap opens a bubble.
+   The bubble is position:fixed because it has to escape the modal body's scroll box. */
+.fhint {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; padding: 0; margin: 0;
+  border: 1px solid var(--bd-default); border-radius: 50%;
+  background: transparent; color: var(--fg-subtle);
+  font-family: var(--font-sans); font-size: 10px; font-weight: var(--fw-semibold); line-height: 1;
+  cursor: help; flex: none;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease),
+              background var(--dur-fast) var(--ease);
+}
+.fhint:hover, .fhint.is-open, .fhint:focus-visible {
+  color: var(--brand-600); border-color: var(--brand-400); background: var(--brand-50);
+}
+.fhint:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+/* 15px is a small target; the pseudo-element widens the hit area without changing the paint */
+.fhint::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
+.fhint__mark { pointer-events: none; }
+
+.fhint__tip {
+  position: fixed; left: 0; top: 0; z-index: 90;
+  width: max-content; max-width: min(300px, calc(100vw - 24px));
+  padding: 8px 10px;
+  border: 1px solid var(--bd-default); border-radius: var(--radius-sm);
+  background: var(--bg-surface); color: var(--fg-default);
+  box-shadow: var(--shadow-md);
+  font-size: var(--fs-xs); font-weight: var(--fw-regular); line-height: 1.5; text-align: left;
+  white-space: normal; overflow-wrap: anywhere;
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.fhint__tip.is-open { opacity: 1; visibility: visible; }
+/* A small pointer ties the bubble to the icon it came from — without it, a bubble sitting beside
+   a label reads like part of the row it happens to cover. */
+.fhint__tip::before {
+  content: ''; position: absolute; width: 8px; height: 8px;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--bd-default); border-top: 1px solid var(--bd-default);
+  transform: rotate(45deg);
+}
+.fhint__tip[data-side="right"]::before { left: -5px; top: 9px; }
+.fhint__tip[data-side="left"]::before { right: -5px; top: 9px; transform: rotate(225deg); }
+.fhint__tip[data-side="down"]::before { top: -5px; left: 10px; }
+
+@media (max-width: 640px) {
+  /* On a phone the bubble is nearly full width; a 15px target is too small to hit with a thumb */
+  .fhint { width: 17px; height: 17px; font-size: 11px; }
+  .fhint__tip { max-width: calc(100vw - 32px); }
+}
+.field__error {
+  font-size: var(--fs-xs); color: var(--failed-fg); min-height: 1em;
+  /* git errors carry absolute paths: one unbroken token used to push the whole
+     dialog sideways and paint the text outside the card */
+  overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.field__req { color: var(--failed-fg); margin-left: 4px; }
+.field__inline { display: flex; align-items: center; gap: var(--sp-2); }
+.field__inline .input[type="checkbox"] { width: auto; min-height: 0; }
+.input.is-invalid, .select.is-invalid {
+  border-color: var(--failed-fg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--failed-fg) 18%, transparent);
+}
+
+.input, .select, .textarea {
+  width: 100%; min-height: 32px; padding: 6px var(--sp-3);
+  border: 1px solid var(--bd-default); border-radius: var(--radius-sm);
+  background: var(--bg-surface); color: var(--fg-default);
+  font-size: var(--fs-md);
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+.input:hover, .select:hover, .textarea:hover { border-color: var(--bd-strong); }
+.input:focus, .select:focus, .textarea:focus {
+  outline: none; border-color: var(--brand-400); box-shadow: var(--shadow-focus);
+}
+.input::placeholder { color: var(--fg-subtle); }
+.textarea { min-height: 88px; resize: vertical; font-family: var(--font-mono); font-size: var(--fs-sm); }
+.input--sm, .select--sm { min-height: 26px; font-size: var(--fs-sm); padding: 2px 10px; }
+.input:disabled, .select:disabled { background: var(--bg-inset); color: var(--fg-subtle); }
+
+.checkbox { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-md); }
+.checkbox input { width: 15px; height: 15px; accent-color: var(--brand-500); }
+
+/* ---------------------------------------------------------------- Cards */
+
+.card {
+  background: var(--bg-surface);
+  border: 1px solid var(--bd-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+.card__head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--bd-subtle);
+}
+.card__title { font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--fg-strong); }
+.card__sub { font-size: var(--fs-xs); color: var(--fg-subtle); }
+.card__body { padding: var(--sp-5); }
+.card__body--flush { padding: 0; }
+.card__foot {
+  padding: var(--sp-3) var(--sp-5);
+  border-top: 1px solid var(--bd-subtle);
+  background: var(--bg-surface-2);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  font-size: var(--fs-sm); color: var(--fg-muted);
+}
+.card--hoverable { transition: box-shadow var(--dur-base) var(--ease), border-color var(--dur-base) var(--ease); }
+.card--hoverable:hover { box-shadow: var(--shadow-card-hover); border-color: var(--bd-default); }
+
+/* ---------------------------------------------------------------- Actions menu ("⋯") */
+
+.menu-wrap { position: relative; display: inline-flex; }
+/* Right-aligned to the card edge: with `right: 0` the panel grows leftwards, and a left-aligned
+   action row on a phone pushed it 19px past the viewport. */
+.app-card__actions { margin-left: auto; justify-content: flex-end; }
+/* On a phone the row takes its own line: sharing one with the title squeezed the application id
+   until the name was cut mid-word ("bb-"). */
+@media (max-width: 640px) { .app-card__actions { flex-basis: 100%; } }
+/* .card__head does not wrap by default, so a full-width action row would shrink the title instead
+   of moving below it. */
+.app-card__head { flex-wrap: wrap; row-gap: var(--sp-2); }
+.menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 60;
+  display: none; min-width: 190px; max-width: calc(100vw - 24px); padding: 4px;
+  background: var(--bg-surface); border: 1px solid var(--bd-subtle);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-card-hover);
+}
+.menu-wrap.is-open .menu { display: block; }
+.menu__item {
+  display: flex; align-items: center; width: 100%;
+  padding: 7px 10px; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--fg-default);
+  font-size: var(--fs-sm); font-family: inherit; text-align: left; cursor: pointer;
+  white-space: nowrap;
+}
+.menu__item:hover { background: var(--bg-hover); }
+.menu__item:disabled { opacity: .55; cursor: not-allowed; background: transparent; }
+.menu__item--danger { color: var(--failed-fg, #b42318); }
+.menu__sep { height: 1px; margin: 4px 6px; background: var(--bd-subtle); }
+
+/* ---------------------------------------------------------------- Operations card grid */
+
+/* Four cards in a 2×2 block. `auto-fit minmax(340px)` fitted three columns on a 1440 screen and
+   stranded the fourth (Live events) alone on a half-empty row. */
+.ops-grid {
+  display: grid; gap: var(--sp-4);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 900px) { .ops-grid { grid-template-columns: 1fr; } }
+
+/* ---------------------------------------------------------------- Workflow structure */
+
+/* The pipeline list used to print every stage and step of every workflow at once, which made the
+   page several thousand pixels long before the first useful click. Collapsed by default; a native
+   <details> keeps it keyboard-operable with no JS state to lose on repaint. */
+.wf-details__summary {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-5); cursor: pointer; list-style: none;
+  font-size: var(--fs-sm); color: var(--fg-muted);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+.wf-details__summary::-webkit-details-marker { display: none; }
+.wf-details__summary:hover { color: var(--fg-strong); background: var(--bg-surface-2); }
+.wf-details__chevron {
+  width: 0; height: 0; flex: none;
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+  transition: transform var(--dur-fast) var(--ease);
+}
+.wf-details[open] .wf-details__chevron { transform: rotate(90deg); }
+.wf-details[open] .wf-details__summary { border-bottom: 1px solid var(--bd-subtle); border-radius: 0; }
+.wf-details__body { padding-top: var(--sp-4); }
+.wf-nomatch { padding: var(--sp-8) 0; text-align: center; }
+/* The workflow-directory list is diagnostic; on a phone it wrapped mid-path. One line, ellipsis. */
+@media (max-width: 640px) {
+  .wf-count { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* The chip row (stages / steps / gates / on_failure + Run) is long enough to squeeze the title on a
+   narrow card; let the header and the chip row wrap instead of shrinking the chips. */
+.wf-card__head { flex-wrap: wrap; row-gap: var(--sp-2); }
+/* Pushed right even when it lands on its own line, so the chip row stays aligned with "Run". */
+.wf-card__head > .row { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+
+/* ---------------------------------------------------------------- Status badges */
+
+/* Status hints are always "dot + very light ground + mid-tone text", no border and no icon block.
+   With dozens on one screen, solid blocks fight each other; the dot is only 6px and the colour says
+   everything through that one point, so the ground can be a step lighter and the eye goes to the
+   component name and version. Shape semantics (check/cross/spinner) still come from StatusIcon in
+   step rows, stage headers and toasts. */
+.badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 21px; padding: 0 9px 0 8px; border-radius: var(--radius-pill);
+  font-size: 11.5px; font-weight: var(--fw-semibold); line-height: 1;
+  border: 0; white-space: nowrap;
+}
+.badge__dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px;
+  background: currentColor;
+}
+/* Skipped = "did not happen": a hollow dot, one more step down in visual weight */
+.badge--skipped .badge__dot,
+.badge--pending .badge__dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  opacity: .8;
+}
+.badge--success { background: var(--success-bg); color: var(--success-fg); }
+.badge--failed { background: var(--failed-bg); color: var(--failed-fg); }
+.badge--running { background: var(--running-bg); color: var(--running-fg); }
+.badge--pending { background: var(--pending-bg); color: var(--pending-fg); }
+.badge--skipped { background: var(--skipped-bg); color: var(--skipped-fg); }
+.badge--canceled { background: var(--canceled-bg); color: var(--canceled-fg); }
+.badge--timed_out { background: var(--canceled-bg); color: var(--canceled-fg); }
+.badge--manual { background: var(--warn-bg); color: var(--warn-fg); }
+.badge--neutral { background: var(--bg-inset); color: var(--fg-muted); }
+.badge--brand { background: var(--brand-50); color: var(--brand-700); }
+.badge--compact { padding: 2px 7px; }
+
+/* The ledger keeps colour only (2.11.2). A 390px phone must fit eight stage columns; a 52px pill
+   reading "Success" costs two stage widths, and colour already states the conclusion, so the text
+   retreats into title / aria-label. A 12px dot plus a 3px same-colour soft ring: the ring is a
+   shadow, growing the visible area to 18px without taking column width. skipped / pending stay
+   hollow, so "did not happen" and "ran successfully" are distinguishable in greyscale too. */
+.status-dot {
+  width: 12px; height: 12px; border-radius: 50%; flex: 0 0 12px;
+  display: inline-block; vertical-align: middle;
+  background: var(--sd-fill, currentColor); box-shadow: 0 0 0 3px var(--sd-bg, transparent);
+}
+/* The fill is the badge colour softened 20% toward the surface: at full strength a dozen dots on one
+   screen read as an alarm rather than a status. 80% keeps every dot at 3.3:1 or better against the
+   row (WCAG contrast computed per status in both themes), so the colour still carries the verdict. */
+.status-dot.is-success { color: var(--success-fg); --sd-bg: var(--success-bg);
+  --sd-fill: color-mix(in oklab, var(--success-fg) 80%, var(--bg-surface)); }
+.status-dot.is-failed { color: var(--failed-fg); --sd-bg: var(--failed-bg);
+  --sd-fill: color-mix(in oklab, var(--failed-fg) 80%, var(--bg-surface)); }
+.status-dot.is-running { color: var(--running-fg); --sd-bg: var(--running-bg);
+  --sd-fill: color-mix(in oklab, var(--running-fg) 80%, var(--bg-surface)); }
+.status-dot.is-pending { color: var(--pending-fg); --sd-bg: var(--pending-bg);
+  --sd-fill: color-mix(in oklab, var(--pending-fg) 80%, var(--bg-surface)); }
+.status-dot.is-skipped { color: var(--skipped-fg); --sd-bg: var(--skipped-bg);
+  --sd-fill: color-mix(in oklab, var(--skipped-fg) 80%, var(--bg-surface)); }
+.status-dot.is-canceled { color: var(--canceled-fg); --sd-bg: var(--canceled-bg);
+  --sd-fill: color-mix(in oklab, var(--canceled-fg) 80%, var(--bg-surface)); }
+.status-dot.is-timed_out { color: var(--canceled-fg); --sd-bg: var(--canceled-bg);
+  --sd-fill: color-mix(in oklab, var(--canceled-fg) 80%, var(--bg-surface)); }
+.status-dot.is-manual { color: var(--warn-fg); --sd-bg: var(--warn-bg);
+  --sd-fill: color-mix(in oklab, var(--warn-fg) 80%, var(--bg-surface)); }
+.status-dot.is-skipped, .status-dot.is-pending {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--sd-fill, currentColor), 0 0 0 3px var(--sd-bg, transparent);
+}
+.status-dot.is-running { animation: status-dot-pulse 1.6s ease-in-out infinite; }
+@keyframes status-dot-pulse { 50% { box-shadow: 0 0 0 5px var(--sd-bg, transparent); } }
+@media (prefers-reduced-motion: reduce) { .status-dot.is-running { animation: none; } }
+/* Checkbox column: narrow, and the header's master box aligns with the row boxes. */
+.release-table .rel-col-check { width: 34px; padding-right: 0; }
+.release-table .rel-col-check .comp-check { vertical-align: middle; }
+.release-table td.rel-row__status,
+.release-table th.rel-col-status { text-align: center; }
+
+/* UI-P1-1: status icons — the shape itself carries the information (check/cross/spinner/pause) and survives greyscale */
+.status-icon { flex: 0 0 auto; display: block; }
+.status-icon--running { animation: status-spin 1.6s linear infinite; }
+@keyframes status-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .status-icon--running { animation: none; }
+}
+
+.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
+.dot--pulse { animation: pulse 1.4s var(--ease) infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.72); } }
+
+/* ---------------------------------------------------------------- Stat blocks */
+
+/* The stat row is always followed by the list it summarises. Without a bottom margin the table
+   header sat flush against the cards and the two read as one block. 20px matches the page-head
+   rhythm, so the page still has a single vertical scale. */
+.stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: var(--sp-4);
+  margin-block-end: var(--sp-6);
+}
+/* Narrow screens: two fixed columns instead of auto-fit. The five-card rows (releases, runs,
+   users, accounts) otherwise wrap 2+2+1 and leave a card alone in the left half with a hole
+   beside it; an odd count now gives the last card the full row. */
+@media (max-width: 640px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+.stat {
+  padding: var(--sp-4) var(--sp-5);
+  background: var(--bg-surface); border: 1px solid var(--bd-subtle); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+.stat__label { font-size: var(--fs-xs); color: var(--fg-subtle); letter-spacing: .02em; }
+.stat__value {
+  font-size: var(--fs-2xl); font-weight: var(--fw-bold); color: var(--fg-strong);
+  letter-spacing: -.8px;
+  line-height: 1.25; margin-top: 2px; font-variant-numeric: tabular-nums;
+}
+.stat__value--success { color: var(--success-fg); }
+.stat__value--failed { color: var(--failed-fg); }
+.stat__value--running { color: var(--running-fg); }
+/* UI-12: text values (my role / scheduler state) cannot be set in the 24px number size */
+.stat__value--text { font-size: var(--fs-lg); letter-spacing: 0; font-weight: var(--fw-semibold); }
+/* 2.5.1: status/role values now use badges; their placeholder height matches numeric values, so four cards stay equal height */
+.stat__value--badge {
+  display: flex; align-items: center; min-height: 30px; margin-top: 2px;
+}
+.stat__value--badge .role-tag { height: 24px; padding: 0 10px; font-size: var(--fs-sm); }
+.stat__value--badge .badge { font-size: var(--fs-sm); }
+.stat__dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: currentColor; margin-right: var(--sp-3); vertical-align: middle;
+}
+.stat__hint { font-size: var(--fs-xs); color: var(--fg-muted); }
+
+/* ---------------------------------------------------------------- Tables */
+
+.table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
+.table th, .table td {
+  padding: 10px var(--sp-4); text-align: left; vertical-align: middle;
+  border-bottom: 1px solid var(--bd-subtle);
+}
+.table th {
+  font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--fg-subtle);
+  background: var(--bg-surface-2);
+  position: sticky; top: 0; z-index: 1;
+  white-space: nowrap;
+}
+.table tbody tr:hover { background: var(--bg-hover); }
+.table tbody tr:last-child td { border-bottom: 0; }
+.table td.num, .table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.table-wrap { overflow: auto; max-height: 420px; }
+/* List tables: no height clamp — vertical scrolling belongs to the page, horizontal scrolling only on narrow screens */
+.table-wrap--list {
+  max-height: none; overflow-x: auto;
+  border: 1px solid var(--bd-subtle); border-radius: var(--radius-md);
+  background: var(--bg-surface); box-shadow: var(--shadow-card);
+}
+
+/* UI-03: when the table is wider than the screen (the accounts page is 715px on a phone with a 364px
+   container) the right edge must signal "there is more", otherwise the status and action columns look
+   like they do not exist. `.is-scrollable` is set by polish.js after rendering from the actual
+   scrollWidth, so a table that does not overflow gets no decoration at all.
+   The inset shadow is drawn at the scroll container's own box edges and does not scroll with the
+   content — exactly the "something is at the edge" hint we want. */
+.table-wrap.is-scrollable {
+  box-shadow: inset -16px 0 16px -16px rgba(16, 32, 40, .45);
+}
+.table-wrap--list.is-scrollable {
+  box-shadow: var(--shadow-card), inset -16px 0 16px -16px rgba(16, 32, 40, .45);
+}
+/* Scrolled to the far right: there is nothing more to announce, and a shadow that stays turns into
+   a grey band against the last column (it sat right next to the Actions buttons on a phone). */
+.table-wrap.is-scrollable.is-at-end { box-shadow: none; }
+.table-wrap--list.is-scrollable.is-at-end { box-shadow: var(--shadow-card); }
+
+/* "Swipe sideways for the remaining columns": polish.js inserts this line only when the table really overflows, so no table carries a permanent note */
+.table-hint {
+  display: flex; align-items: center; gap: var(--sp-2);
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-xs); color: var(--fg-muted);
+  transition: opacity var(--dur-base) var(--ease);
+}
+/* Kept in the flow (opacity, not display) so the table below does not jump while the user swipes */
+.table-hint.is-done { opacity: 0; pointer-events: none; }
+.table-hint__arrow { color: var(--brand-600); font-weight: var(--fw-semibold); }
+@media (min-width: 901px) { .table-hint { display: none; } }
+@media (prefers-reduced-motion: reduce) { .table-hint { transition: none; } }
+
+/* ---------------------------------------------------------------- Run list */
+
+/* Lists are consistently "one white card + thin dividers", cleaner than a pile of small bordered cards */
+.run-list {
+  display: flex; flex-direction: column;
+  background: var(--bg-surface);
+  border: 1px solid var(--bd-subtle); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.run-item {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center; gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
+  background: transparent; border: 0; border-bottom: 1px solid var(--bd-subtle);
+  transition: background var(--dur-fast) var(--ease);
+}
+.run-item:last-child { border-bottom: 0; }
+.run-item:hover { background: var(--bg-surface-2); text-decoration: none; }
+
+.run-item__main { min-width: 0; }
+.run-item__title { display: flex; align-items: center; gap: var(--sp-3); font-weight: var(--fw-semibold); color: var(--fg-strong); }
+.run-item__meta { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; font-size: var(--fs-sm); color: var(--fg-muted); margin-top: var(--sp-2); }
+.run-item__side { display: flex; align-items: center; gap: var(--sp-4); }
+
+.stage-dots { display: flex; gap: var(--sp-2); }
+.stage-dot {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--pending-bg); border: 1px solid var(--bd-strong);
+}
+.stage-dot.is-success { background: var(--success-fg); border-color: var(--success-fg); }
+.stage-dot.is-failed { background: var(--failed-fg); border-color: var(--failed-fg); }
+.stage-dot.is-running { background: var(--running-fg); border-color: var(--running-fg); animation: pulse 1.4s var(--ease) infinite; }
+.stage-dot.is-canceled { background: var(--canceled-fg); border-color: var(--canceled-fg); }
+.stage-dot.is-skipped { background: var(--skipped-bg); border-color: var(--skipped-bd); }
+
+/* ---------------------------------------------------------------- DAG / stage cards */
+
+.pipeline { display: flex; flex-direction: column; gap: var(--sp-3); }
+.stage {
+  background: var(--bg-surface); border: 1px solid var(--bd-subtle); border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.stage__head {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-5);
+  width: 100%; background: transparent; border: 0; text-align: left;
+}
+.stage__head:hover { background: var(--bg-hover); }
+.stage__caret { transition: transform var(--dur-base) var(--ease); color: var(--fg-subtle); font-size: var(--fs-sm); width: 12px; }
+.stage.is-open .stage__caret { transform: rotate(90deg); }
+.stage__name { font-weight: var(--fw-semibold); color: var(--fg-strong); }
+.stage__display { color: var(--fg-muted); font-size: var(--fs-sm); }
+.stage__meta { margin-left: auto; display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-sm); color: var(--fg-muted); }
+.stage__body { border-top: 1px solid var(--bd-subtle); padding: var(--sp-3) var(--sp-5) var(--sp-4); }
+
+.step-list { display: flex; flex-direction: column; }
+.step {
+  /* Five columns, fixed: icon / name / duration / re-run button / status chip.
+     The re-run button keeps an empty slot with display:none, and :empty holds the column so nothing shifts */
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto auto;
+  align-items: center; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-md);
+}
+.step > .step__icon { grid-column: 1; }
+/* UI-P2-9: the expand/collapse hit area is a real button — pointer cursor, tabbable, Enter/Space */
+.step > .step__toggle {
+  grid-column: 2; min-width: 0;
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: 0; border: 0; background: none;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.step__toggle-text { display: flex; flex-direction: column; min-width: 0; }
+.step__caret {
+  flex: 0 0 auto; width: 10px; color: var(--fg-subtle); font-size: var(--fs-sm);
+  transition: transform var(--dur-base) var(--ease);
+}
+.step.is-open .step__caret { transform: rotate(90deg); }
+.step__toggle:hover .step__name { color: var(--fg-strong); }
+.step > .step__meta { grid-column: 3; }
+/* The "retry N" chip shares column 4 with the re-run button; the status chip is always last and owns column 5 */
+.step > .chip { grid-column: 4; }
+.step > .btn { grid-column: 4; grid-row: 1; justify-self: end; }
+.step > .chip:last-child { grid-column: 5; grid-row: 1; justify-self: end; }
+/* Narrow screens: five columns do not fit at 390px and grid pushes the tail onto the next row.
+   Collapse to four (giving the re-run button and the status chip a column each is too much) and hide
+   the retry chip — attempt > 1 is still in the message once expanded. */
+@media (max-width: 560px) {
+  .step { grid-template-columns: 16px minmax(0, 1fr) auto auto; gap: var(--sp-2); }
+  .step > .chip:not(:last-child) { display: none; }
+  .step > .btn { grid-column: 3; font-size: var(--fs-xs); padding: 2px 8px; }
+  .step > .chip:last-child { grid-column: 4; }
+  .step__meta { display: none; }
+}
+.step + .step { border-top: 1px dashed var(--bd-subtle); }
+.step:hover { background: var(--bg-surface-2); }
+.step__icon { display: flex; align-items: center; justify-content: center; }
+/* Icon colour follows step status (emoji used to carry its own colour; SVG needs it set explicitly) */
+.step__icon .status-icon { color: var(--fg-subtle); }
+.step__icon .status-icon--success { color: var(--success-fg); }
+.step__icon .status-icon--failed,
+.step__icon .status-icon--timed_out { color: var(--failed-fg); }
+.step__icon .status-icon--running { color: var(--running-fg); }
+.step__icon .status-icon--manual { color: var(--warn-fg); }
+.step__icon .status-icon--canceled { color: var(--canceled-fg); }
+.step__name { font-weight: var(--fw-medium); color: var(--fg-default); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step__module { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--fg-subtle); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step__meta { font-size: var(--fs-xs); color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.step__out {
+  grid-column: 2 / -1; margin: var(--sp-2) 0 var(--sp-3);
+  padding: var(--sp-3); border-radius: var(--radius-sm);
+  background: var(--bg-console); color: var(--bg-console-fg);
+  font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.6;
+  white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto;
+}
+.step__out-label { color: var(--fg-console-ctx); display: block; margin-bottom: var(--sp-2); }
+.step__art { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+/* Manual input gate: the form waiting to be filled takes the whole row, above the step output */
+.step__form {
+  grid-column: 2 / -1; margin: var(--sp-2) 0 var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--bd-default); border-left: 3px solid var(--running-fg);
+  border-radius: var(--radius-sm); background: var(--bg-surface-2);
+}
+.step__form-title { font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--fg-default); margin-bottom: var(--sp-3); }
+.step-input { display: flex; flex-direction: column; gap: var(--sp-3); }
+.step-input .field { max-width: 480px; }
+.step-input__actions {
+  display: flex; align-items: center; gap: var(--sp-3);
+  margin-top: var(--sp-1); padding-top: var(--sp-3);
+  border-top: 1px solid var(--bd-subtle);
+}
+.step-input__hint { font-family: var(--font-mono); font-size: var(--fs-xs); }
+
+/* Live progress feedback for a running step */
+.step.is-running { background: var(--bg-surface-2); box-shadow: inset 3px 0 0 var(--running-fg); }
+/* The icon already spins in place (.status-icon--running); no extra pulse is layered on, which would jitter */
+.step__live {
+  grid-column: 2 / -1; margin: var(--sp-2) 0 var(--sp-3);
+  max-height: 220px; overflow: auto;
+  background: #0d1117; border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.55;
+}
+.step__live-head {
+  display: flex; align-items: center; gap: 6px;
+  color: #8b949e; font-size: var(--fs-xs);
+  margin-bottom: 6px; text-transform: uppercase; letter-spacing: .04em;
+}
+.step__live-dot { width: 7px; height: 7px; border-radius: 50%; background: #3fb950; animation: pulse 1.2s var(--ease) infinite; }
+.step__live-line { white-space: pre-wrap; word-break: break-word; color: #c9d1d9; }
+.step__live-line--error { color: #ff7b72; }
+.step__live-line--warn { color: #d29922; }
+.step__live-line--info { color: #c9d1d9; }
+
+/* Overall run progress bar */
+/* A 6px bar capped at 240px: full-width it read as a page-level loading bar and its "2/2" label
+   landed next to the duration column, so the two numbers looked like one value. */
+.run-progress { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4); max-width: 300px; }
+.run-progress__bar { flex: 1 1 auto; max-width: 240px; height: 6px; border-radius: 99px; background: var(--bd-subtle); overflow: hidden; }
+.run-progress__fill {
+  height: 100%; width: 0; background: linear-gradient(90deg, var(--running-fg), var(--success-fg));
+  transition: width .4s var(--ease);
+}
+/* The bar carries the outcome once the run is over, instead of staying "in progress" coloured. */
+.run-item.is-success .run-progress__fill { background: var(--success-fg); }
+.run-item.is-failed .run-progress__fill,
+.run-item.is-timed_out .run-progress__fill { background: var(--failed-fg); }
+.run-item.is-canceled .run-progress__fill,
+.run-item.is-skipped .run-progress__fill { background: var(--bd-strong); }
+.run-progress__label {
+  font-size: var(--fs-sm); color: var(--fg-muted); font-variant-numeric: tabular-nums;
+  white-space: nowrap; margin-left: auto;
+}
+
+/* The run page keeps its head, stats and tabs in view while the tab body scrolls.
+   The body is the page's `data-fill` box: polish measures the room left under the tabs, and the
+   list inside scrolls instead of pushing the tabs off the top of the window — the same rule the
+   release ledger and the component table follow. Above 900px only; a phone keeps scrolling the
+   page, where a 400px window onto one card would trap the wheel. */
+.run-tabpanel {
+  overflow-y: auto; overscroll-behavior: contain;
+  /* A flex column so a tab body that is a single pane (the console) can take the room the panel was
+     given, instead of stopping at its own 420px and leaving a band of blank page under itself.
+     Everything else opts out and keeps its natural height, so a long stage list still scrolls. */
+  display: flex; flex-direction: column;
+}
+.run-tabpanel > * { flex: 0 0 auto; }
+/* `data-filled` is set by polish only when the box really got a height (desktop, and enough room
+   left under the tabs). On a phone or a short window there is no height to grow into, and the
+   console keeps its 420px box -- growing to its content there would turn 347 lines into a page
+   thirty thousand pixels long. */
+.run-tabpanel[data-filled="1"] > .log-card { flex: 1 1 auto; min-height: 0; }
+@media (max-width: 560px) { .run-progress__label { font-size: var(--fs-xs); } }
+
+/* ---------------------------------------------------------------- Artifacts */
+
+.art-list { display: flex; flex-direction: column; gap: var(--sp-2); }
+.art-item {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--bg-surface-2); border: 1px solid var(--bd-subtle); border-radius: var(--radius-sm);
+}
+.art-item:hover { background: var(--bg-hover); }
+.art-item__icon { color: var(--fg-subtle); display: inline-flex; align-items: center; }
+.art-item__name { font-weight: var(--fw-medium); color: var(--fg-default); }
+.art-item__meta { font-size: var(--fs-xs); color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
+.art-item__actions { margin-left: auto; display: flex; gap: var(--sp-2); }
+.art-item .tag {
+  font-size: var(--fs-xs); padding: 0 var(--sp-2); border-radius: var(--radius-xs);
+  background: var(--bg-inset); color: var(--fg-muted); border: 1px solid var(--bd-default);
+}
+
+/* ---------------------------------------------------------------- Log console */
+
+.log-toolbar {
+  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--bd-subtle); background: var(--bg-surface-2);
+}
+/* .select defaults to width:100% and gets stretched in a flex row; in the toolbar it should size to its content */
+.log-toolbar > .select { flex: 0 0 auto; width: auto; max-width: 200px; }
+.log-toolbar > .toolbar__spacer { flex: 1 1 auto; }
+/* flex-basis:0 rather than auto: otherwise the search block's content width pushes "N lines / copy" on
+   the right onto the next row. But it must not shrink all the way to 0 — a min-width keeps the input
+   usable on narrow screens, and beyond that the whole block wraps. */
+.log-toolbar > .log-search { flex: 1 1 0; min-width: min(240px, 100%); }
+.log-view {
+  margin: 0; padding: var(--sp-4);
+  background: var(--bg-console); color: var(--bg-console-fg);
+  font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.65;
+  height: 420px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+}
+/* The console card is one pane: the tool strip keeps its height, the console takes what is left of
+   the tab body. 420px stays as the starting height for the cases where the panel has no height of
+   its own -- a phone, or a window too short to fill (see `fitFills`). */
+.log-card { display: flex; flex-direction: column; }
+.run-tabpanel[data-filled="1"] .log-card > .log-view {
+  flex: 1 1 auto; height: auto; min-height: 240px;
+}
+.log-line { display: flex; gap: var(--sp-3); }
+.log-line:hover { background: rgba(255, 255, 255, .04); }
+.log-line__ts { color: var(--fg-console-dim); flex: 0 0 auto; }
+.log-line__ctx { color: var(--fg-console-ctx); flex: 0 0 auto; min-width: 120px; }
+.log-line__msg { flex: 1 1 auto; white-space: pre-wrap; word-break: break-word; }
+.log-line--error .log-line__msg { color: var(--fg-console-error); }
+.log-line--warn .log-line__msg { color: var(--fg-console-warn); }
+.log-line--info .log-line__msg { color: var(--bg-console-fg); }
+
+/* On narrow screens let the hint wrap and the input shrink: the input's width is an inline style, so shrink it with flex instead of overriding width */
+.log-search {
+  position: relative; display: flex; align-items: center;
+  gap: var(--sp-2); flex-wrap: wrap; min-width: 0;
+}
+/* The search icon became a flex sibling (it used to be absolutely positioned over the input, and once the toggle buttons were added the two covered each other) */
+.log-search .input { min-width: 0; max-width: 100%; flex: 0 1 auto; }
+/* The search icon is drawn in CSS (ring + slanted stem) rather than `⌕`:
+   that character is missing from Android CJK fonts and degrades into a small dot like `°`. */
+.log-search__icon {
+  flex: 0 0 auto; position: relative;
+  width: 11px; height: 11px; color: var(--fg-subtle);
+  border: 1.5px solid currentColor; border-radius: 50%;
+  margin-right: 1px;
+}
+.log-search__icon::after {
+  content: ''; position: absolute; right: -3.5px; bottom: -2.5px;
+  width: 5px; height: 1.5px; background: currentColor;
+  border-radius: 1px; transform: rotate(45deg);
+}
+.log-mark { background: var(--mark-bg); color: var(--mark-fg); border-radius: 2px; }
+
+/* UI-P2-3: regex / case toggle + match hint */
+.log-toggle {
+  height: 26px; padding: 0 8px;
+  border: 1px solid var(--bd-default); border-radius: var(--radius-sm);
+  background: var(--bg-surface); color: var(--fg-muted);
+  font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1;
+  cursor: pointer; white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+.log-toggle:hover { color: var(--fg-strong); border-color: var(--bd-strong); }
+.log-toggle[aria-pressed="true"] {
+  background: var(--brand-50); border-color: var(--brand-500);
+  color: var(--brand-700); font-weight: var(--fw-semibold);
+}
+.log-search__hint {
+  font-size: var(--fs-xs); color: var(--fg-muted);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.log-search__hint.is-error { color: var(--failed-fg); }
+
+/* UI-P2-5: audit log filtering (reuses .log-toolbar layout, adding only the bottom count and detail-column truncation) */
+.audit-toolbar > .select { max-width: 180px; }
+.audit-foot { gap: var(--sp-2); align-items: center; font-size: var(--fs-sm); }
+.audit-wrap { max-height: 460px; overflow: auto; }
+.audit-wrap thead th { position: sticky; top: 0; z-index: 1; background: var(--bg-surface-2); }
+.audit-wrap td:last-child {
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- Empty / loading / error */
+
+.empty {
+  display: grid; place-items: center; gap: var(--sp-3);
+  padding: var(--sp-10) var(--sp-5); text-align: center;
+}
+.empty__icon { font-size: 34px; opacity: .45; }
+/* UI-P1-1: inline SVG empty-state icons align on the inline box, so the outer 34px font size does not lift the baseline */
+.empty__glyph { display: inline-flex; }
+.empty__glyph svg { display: block; }
+.empty__title { font-weight: var(--fw-semibold); color: var(--fg-strong); }
+.empty__desc { color: var(--fg-muted); font-size: var(--fs-md); max-width: 420px; }
+
+.skeleton {
+  background: linear-gradient(90deg, var(--bg-inset) 25%, var(--bg-hover) 37%, var(--bg-inset) 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.3s ease-in-out infinite;
+  border-radius: var(--radius-sm);
+}
+@keyframes shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+.skeleton--text { height: 12px; }
+.skeleton--title { height: 18px; width: 42%; }
+.skeleton--block { height: 76px; }
+
+/* UI-04: paint on the first frame of the route, holding the page header plus five rows, then replace the
+   whole block when data arrives. Without it main is empty and only the top bar and sidebar show, which
+   looks like a broken click. N3 (2.5.1): the placeholder must draw the structure — four stat cards plus
+   a table with column widths, or six cards; the old single grey block said "waiting" without saying
+   "waiting for what". */
+.page-skeleton { max-width: 100%; margin: 0 auto; }
+.page-skeleton__head { margin-bottom: var(--sp-5); }
+.page-skeleton__head .skeleton + .skeleton { margin-top: var(--sp-3); }
+.page-skeleton__stats {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-4); margin-bottom: var(--sp-6);
+}
+.page-skeleton__stat { height: 78px; border-radius: var(--radius-md); }
+.page-skeleton__table {
+  border: 1px solid var(--bd-subtle); border-radius: var(--radius-md);
+  overflow: hidden; background: var(--bg-surface);
+}
+.page-skeleton__row {
+  display: flex; align-items: center; gap: var(--sp-5);
+  padding: 15px var(--sp-4);
+}
+.page-skeleton__row + .page-skeleton__row { border-top: 1px solid var(--bd-subtle); }
+.page-skeleton__row--head { background: var(--bg-surface-2); padding: 11px var(--sp-4); }
+.page-skeleton__cell { height: 11px; flex-grow: 0; flex-shrink: 1; min-width: 0; }
+.page-skeleton__cards {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-4);
+}
+.page-skeleton__card {
+  height: 116px; padding: var(--sp-4);
+  border: 1px solid var(--bd-subtle); border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+@media (max-width: 720px) {
+  .page-skeleton__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page-skeleton__row { gap: var(--sp-3); }
+}
+
+.alert {
+  display: flex; gap: var(--sp-3); align-items: flex-start;
+  padding: var(--sp-4) var(--sp-5); border-radius: var(--radius-md);
+  border: 1px solid var(--failed-bd); background: var(--failed-bg); color: var(--failed-fg);
+  font-size: var(--fs-md);
+}
+.alert--warn { border-color: var(--warn-bd); background: var(--warn-bg); color: var(--warn-fg); }
+.alert--info { border-color: var(--running-bd); background: var(--running-bg); color: var(--running-fg); }
+.alert__actions { margin-left: auto; display: flex; gap: var(--sp-2); }
+
+/* ---------------------------------------------------------------- Toast */
+
+.toasts {
+  position: fixed; right: var(--sp-6); bottom: var(--sp-6); z-index: var(--z-toast);
+  display: flex; flex-direction: column; gap: var(--sp-3); max-width: 380px;
+}
+.toast {
+  display: flex; gap: var(--sp-3); align-items: flex-start;
+  padding: var(--sp-4) var(--sp-5);
+  background: var(--bg-surface); border: 1px solid var(--bd-default); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  animation: toast-in var(--dur-base) var(--ease);
+}
+.toast.is-out { animation: toast-out var(--dur-base) var(--ease) forwards; }
+.toast--success { border-left: 3px solid var(--success-fg); }
+.toast--error { border-left: 3px solid var(--failed-fg); }
+.toast--warn { border-left: 3px solid var(--canceled-fg); }
+.toast--info { border-left: 3px solid var(--running-fg); }
+/* UI-P1-1: toast icons share the status badge colour family (inline SVG, not emoji) */
+.toast__icon { display: flex; padding-top: 1px; color: var(--fg-muted); }
+.toast--success .toast__icon { color: var(--success-fg); }
+.toast--error .toast__icon { color: var(--failed-fg); }
+.toast--warn .toast__icon { color: var(--warn-fg); }
+.toast--info .toast__icon { color: var(--running-fg); }
+.toast__title { font-weight: var(--fw-semibold); color: var(--fg-strong); font-size: var(--fs-md); }
+.toast__desc { color: var(--fg-muted); font-size: var(--fs-sm); margin-top: var(--sp-1); word-break: break-word; }
+.toast__close { margin-left: auto; background: none; border: 0; color: var(--fg-subtle); font-size: var(--fs-lg); line-height: 1; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(6px) scale(.98); } }
+
+/* ---------------------------------------------------------------- Modal */
+
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: var(--z-modal);
+  background: rgba(11, 15, 25, .48);
+  display: grid; place-items: center; padding: var(--sp-6);
+  animation: fade-in var(--dur-base) var(--ease);
+}
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.modal {
+  width: min(640px, 100%); max-height: 86vh; display: flex; flex-direction: column;
+  background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
+  animation: modal-in var(--dur-base) var(--ease);
+}
+@keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: none; } }
+.modal__head { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-5) var(--sp-6); border-bottom: 1px solid var(--bd-subtle); }
+.modal__title { font-size: var(--fs-lg); font-weight: var(--fw-bold); color: var(--fg-strong); letter-spacing: -.3px; }
+.modal__close { margin-left: auto; background: none; border: 0; font-size: var(--fs-xl); color: var(--fg-subtle); line-height: 1; }
+.modal__close:disabled { opacity: .4; cursor: not-allowed; }
+.modal__body { padding: var(--sp-6); overflow: auto; min-width: 0; }
+/* UI-P1-3: on a failed request keep the error inside the modal instead of only flashing a toast that disappears */
+.modal__error {
+  margin-top: var(--sp-4); padding: 8px 10px;
+  border: 1px solid var(--failed-bd); border-radius: var(--radius-sm);
+  background: var(--failed-bg); color: var(--failed-fg); font-size: var(--fs-sm);
+}
+.modal__foot { display: flex; justify-content: flex-end; gap: var(--sp-3); padding: var(--sp-4) var(--sp-6); border-top: 1px solid var(--bd-subtle); background: var(--bg-surface-2); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+
+/* ---------------------------------------------------------------- Tabs */
+
+/* Narrow-screen fallback: no wrapping, horizontal scroll allowed (scrollbar hidden), so font boosting cannot squeeze lines or shift tap targets */
+.tabs {
+  display: flex; gap: var(--sp-1); border-bottom: 1px solid var(--bd-subtle);
+  flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar { display: none; }
+.tab {
+  padding: var(--sp-3) var(--sp-4); border: 0; background: none;
+  color: var(--fg-muted); font-size: var(--fs-md); font-weight: var(--fw-medium);
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+  white-space: nowrap; flex: none;
+}
+.tab:hover { color: var(--fg-strong); }
+.tab.is-active { color: var(--brand-600); border-bottom-color: var(--brand-500); font-weight: var(--fw-semibold); }
+/* UI-P2-4: the count is its own node (SSE updates only it), with tabular figures so digits do not jump.
+   Flex handles the spacing — the text in the button is a bare text node, margin cannot push it, so gap does it. */
+.tab { display: inline-flex; align-items: center; }
+.tab__count {
+  font-size: var(--fs-xs); font-weight: var(--fw-medium);
+  color: var(--fg-muted); margin-left: var(--sp-2);
+  font-variant-numeric: tabular-nums; display: inline-flex;
+  min-width: 1.2em; justify-content: flex-end;
+}
+
+/* ---------------------------------------------------------------- Pagination */
+
+/* Right-aligned, not centred: the pager sits under the table it drives, and a centred strip of
+   four controls under a left-aligned table read as if it belonged to the page rather than to the
+   list — the eye had to travel back to the middle after every Next. Flush right puts it on the
+   same edge as the last column (and as the toolbar's own buttons above). On a phone it still
+   wraps, and the right edge keeps it reachable with one thumb. */
+.pager { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); padding: var(--sp-4) 0; }
+/* Tabular figures: "21–40 of 78" must not change width when the page turns under a fixed pointer */
+.pager__info { font-size: var(--fs-sm); color: var(--fg-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pager__size { display: inline-flex; align-items: center; gap: var(--sp-2); margin-left: var(--sp-2);
+  font-size: var(--fs-sm); color: var(--fg-muted); white-space: nowrap; }
+.pager__size select { width: auto; }
+@media (max-width: 640px) { .pager__size-label { display: none; } }
+
+/* ---------------------------------------------------------------- Code / KV */
+
+.kv { display: grid; grid-template-columns: minmax(120px, auto) minmax(0, 1fr); gap: var(--sp-2) var(--sp-4); font-size: var(--fs-md); }
+.kv__k { color: var(--fg-muted); }
+.kv__v { color: var(--fg-strong); word-break: break-all; }
+
+.code {
+  margin: 0; padding: var(--sp-4); border-radius: var(--radius-sm);
+  background: var(--bg-console); color: var(--bg-console-fg);
+  font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.6;
+  overflow: auto; max-height: 420px; white-space: pre;
+}
+
+/* ---------------------------------------------------------------- Misc */
+
+.live-dot { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--fg-muted); }
+.live-dot .dot { background: var(--success-fg); }
+/* Disconnected state (UI-P0-3): the dot turns grey and stops pulsing and the label takes the warning colour, so users know it is reconnecting rather than stuck */
+.live-dot.is-down { color: var(--warn-fg); }
+.live-dot.is-down .dot { background: var(--fg-subtle); animation: none; }
+
+/* Collapsible "what is this?" note under the page header (UI-P0-1) */
+.page-intro__toggle {
+  border: 0; background: transparent; padding: 0; margin-left: 4px;
+  color: var(--brand-700, var(--fg-muted)); font-size: inherit;
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+.page-intro__body {
+  margin-top: 6px; padding: 8px 10px; max-width: 760px;
+  background: var(--bg-inset); border-radius: var(--radius-sm);
+  font-size: var(--fs-xs); color: var(--fg-muted); line-height: 1.65;
+}
+
+/* ----------------------------------------------------- New-user guidance (UI-P0-1) */
+
+.welcome {
+  padding: var(--sp-5); border: 1px dashed var(--bd-strong);
+  border-radius: var(--radius-md); background: var(--bg-inset);
+}
+.welcome__title { font-size: 17px; font-weight: var(--fw-semibold); color: var(--fg-strong); }
+.welcome__lead { margin-top: 4px; font-size: var(--fs-sm); color: var(--fg-muted); line-height: 1.6; }
+.welcome__steps {
+  display: flex; align-items: stretch; gap: var(--sp-3);
+  margin: var(--sp-4) 0; flex-wrap: wrap;
+}
+.welcome__step {
+  flex: 1 1 200px; padding: var(--sp-3);
+  background: var(--bg-surface); border: 1px solid var(--bd-default);
+  border-radius: var(--radius-md);
+}
+.welcome__step-no {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: var(--brand-500, var(--fg-strong)); color: var(--fg-on-brand);
+  font-size: var(--fs-xs); font-weight: var(--fw-semibold);
+}
+.welcome__step-title { margin-top: 6px; font-weight: var(--fw-medium); color: var(--fg-strong); }
+.welcome__step-desc { margin-top: 2px; font-size: var(--fs-xs); color: var(--fg-muted); line-height: 1.5; }
+.welcome__arrow { align-self: center; color: var(--fg-subtle); font-size: 18px; }
+.welcome__hint { font-size: var(--fs-xs); color: var(--fg-subtle); }
+.welcome--compact { padding: var(--sp-4); }
+@media (max-width: 760px) {
+  .welcome__arrow { display: none; }
+  .welcome__step { flex-basis: 100%; }
+}
+
+/* ------------------------------------------------- Run parameter form (UI-P0-2) */
+
+.params-form__head { display: flex; align-items: center; gap: var(--sp-2); }
+.params-form__hint { font-size: var(--fs-xs); color: var(--fg-subtle); }
+.params-form__rows { display: grid; gap: var(--sp-2); margin-top: var(--sp-3); }
+.params-form__row {
+  display: grid; grid-template-columns: minmax(110px, 170px) 1fr;
+  gap: var(--sp-3); align-items: start;
+  padding-top: var(--sp-2); border-top: 1px dashed var(--bd-subtle);
+}
+/* Name, its "?" and the state badge share one line; the explanation used to take a second line
+   under every input, which is what made the dialog read as a wall of grey text */
+.params-form__key {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+  padding-top: 5px; min-width: 0; word-break: break-all;
+}
+.params-form__key code { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.params-form__req {
+  display: inline-block; margin-left: 0; padding: 0 5px; border-radius: var(--radius-pill);
+  background: var(--warn-bg); color: var(--warn-fg); font-size: var(--fs-xs);
+}
+.params-form__val .params-form__hint { margin-top: 2px; }
+/* Parameters can only come from the workflow's vars (the YAML is read-only), so there is no delete column:
+   two columns suffice — name + input */
+.textarea--sm { min-height: 54px; font-size: var(--fs-sm); padding: 6px 10px; }
+@media (max-width: 760px) {
+  .params-form__row { grid-template-columns: 1fr; }
+  .params-form__key { padding-top: 0; }
+}
+
+/* The toolbar itself has no frame (the page ground is already light grey; another grey frame would be grey
+   on grey); it holds one search box and two or three secondary buttons, sitting flush with the content. */
+.toolbar {
+  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+  padding: 0 2px; background: transparent;
+  border: 0; border-radius: var(--radius-md); margin-bottom: var(--sp-4);
+}
+.toolbar__spacer { flex: 1 1 auto; }
+/* The same trap as .log-toolbar above: .select is width:100%, so a bare <select> in a flex row claims
+   the whole row and pushes everything declared after it onto the next line. Size it to its content. */
+.toolbar > .select { flex: 0 0 auto; width: auto; max-width: 220px; }
+
+.chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: var(--radius-pill);
+  background: var(--bg-inset); border: 0;
+  font-size: var(--fs-xs); color: var(--fg-muted);
+  /* A chip is a label, never a paragraph: wrapping "13 个 / 阶段" onto two lines made the
+     workflow cards look broken. Long rows wrap at the container instead. */
+  white-space: nowrap;
+}
+
+/* Prominent notice: waiting for a manual trigger (manual gate) */
+.chip--warn { background: var(--canceled-bg); color: var(--canceled-fg); font-weight: var(--fw-medium); }
+/* No yml mirror (the component exists only in the database): dashed border, so it is obvious this is not a path */
+.chip--muted { border: 1px dashed var(--bd-default); background: transparent; font-style: italic; }
+
+/* Form gate (step.inputs): the run stops and waits for the user to submit input */
+.chip--accent { background: var(--brand-50); color: var(--brand-700); font-weight: var(--fw-medium); }
+
+/* Info banner: tells you in the run dialog which steps are form gates */
+.alert {
+  padding: 8px 12px; border-radius: var(--radius-sm);
+  font-size: var(--fs-sm); line-height: 1.55;
+}
+.alert--info { background: var(--brand-50); color: var(--brand-700); }
+
+/* ---------------------------------------------------------------- Component cards */
+
+/* A page of one-per-row cards on a wide window is a row with two islands at its edges: at 1920 an
+   application card put its name at one edge and its buttons 1400px away with nothing between.
+   These grids take the width by adding columns instead, so a card keeps a readable size however
+   wide the window gets. The 680px floor keeps the count honest: one column at 1440, two at 1920. */
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(680px, 1fr)); gap: var(--sp-4); align-items: start; }
+.card-grid--narrow { grid-template-columns: repeat(auto-fill, minmax(480px, 1fr)); }
+@media (max-width: 1180px) { .card-grid, .card-grid--narrow { grid-template-columns: minmax(0, 1fr); } }
+
+/* The scroll pane a page's collection becomes when polish gives it a height (see `fitFills`).
+   `overflow-y` is what makes the measured height mean anything; the rest is containment so the
+   wheel does not chain to the page behind it. */
+.fill-scroll { overflow-y: auto; overscroll-behavior: contain; }
+
+.comp-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--sp-5);
+}
+
+.comp-card {
+  display: flex; flex-direction: column; gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-6);
+  background: var(--bg-surface); border: 1px solid var(--bd-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card); cursor: pointer;
+  transition: box-shadow var(--dur-base) var(--ease), border-color var(--dur-base) var(--ease),
+              transform var(--dur-base) var(--ease);
+}
+.comp-card:hover { box-shadow: var(--shadow-card-hover); border-color: var(--bd-default); transform: translateY(-2px); }
+.comp-card:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+
+.comp-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
+/* Title block: icon + name; the icon is the card's visual anchor (see .comp-icon) */
+.comp-card__ident { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; }
+.comp-card__title { font-size: 16px; font-weight: var(--fw-bold); color: var(--fg-strong); letter-spacing: -.3px; }
+.comp-card__name { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--fg-subtle); margin-top: 1px; }
+.comp-card__desc {
+  font-size: var(--fs-sm); color: var(--fg-muted); line-height: var(--lh-normal);
+  margin-top: var(--sp-2);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+/* Expanded: the clamp is dropped in place, so reading the description does not mean hovering a
+   title (which a touch screen cannot show) or opening another page. */
+.comp-card__descwrap.is-open .comp-card__desc { -webkit-line-clamp: unset; overflow: visible; }
+.comp-card__more {
+  margin-top: 4px; padding: 0; border: 0; background: transparent;
+  color: var(--brand-600); font-size: var(--fs-xs); font-family: inherit; cursor: pointer;
+}
+.comp-card__more:hover { text-decoration: underline; }
+.comp-card__tags { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.comp-card__versions { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
+
+/* Live repository strip at the top of the release dialog: branch + clickable tags (click fills the version).
+   Requested only when the component is opened, so it costs no network or render time otherwise. */
+.comp-refs {
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  min-height: 34px;
+}
+.comp-refs__label {
+  font-size: var(--fs-xs); color: var(--fg-subtle); font-weight: var(--fw-medium);
+}
+.comp-refs__hint { font-size: var(--fs-xs); color: var(--fg-subtle); line-height: 1.5; }
+.chip--mono { font-family: var(--font-mono); }
+/* A tag is a button: it only appears on hover, so a row of dots does not steal attention */
+.chip--pick {
+  cursor: pointer; font-family: var(--font-mono);
+  transition: background .12s ease, color .12s ease;
+}
+.chip--pick:hover { background: var(--brand-50); color: var(--brand-700); }
+.chip--pick:active { transform: translateY(1px); }
+/* The first entry is the highest version: give it colour so users need not compare themselves */
+.chip--latest { background: var(--brand-50); color: var(--brand-700); font-weight: var(--fw-medium); }
+
+/* ---------------------------------------------------------------- Release policy */
+
+/* Rule overview: one rule per line — index + type + id/description + severity */
+.rule-row {
+  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+  padding: 8px 10px; border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  font-size: var(--fs-sm);
+}
+.rule-row__no {
+  width: 18px; text-align: center; color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums; font-size: var(--fs-xs);
+}
+.rule-row__body { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 220px; }
+/* Severity is right-aligned, otherwise a long field pushes it onto the next line */
+.rule-row > .chip:last-child { margin-left: auto; }
+
+/* Rule editor: one small card per rule, so many fields do not squeeze into one line */
+.rule-editor {
+  padding: 12px;
+  border: 1px solid var(--bd-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+/* Inline field: label left, control right (the rule editor is dense; stacking would cost too much height) */
+.field--inline { display: flex; flex-direction: row; align-items: center; gap: 6px; }
+.field--inline > .field__label {
+  white-space: nowrap; font-size: var(--fs-xs); color: var(--fg-subtle);
+}
+
+/* Advanced mode: raw JSON, monospace and vertically resizable */
+textarea.textarea {
+  padding: 10px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--bd-default); background: var(--bg-surface);
+  color: var(--fg-default); font-size: var(--fs-sm); line-height: 1.6;
+  resize: vertical;
+}
+textarea.textarea:focus {
+  outline: none; border-color: var(--brand-500);
+  box-shadow: 0 0 0 3px var(--brand-50);
+}
+
+/* Component icon: app-icon quality — gradient fill + inner top highlight + soft shadow.
+   The colour is hashed from the component name, so the same component is the same colour on every
+   visit and you can find a card by colour alone. */
+.comp-icon {
+  width: 40px; height: 40px; flex: 0 0 40px;
+  border-radius: 11px;
+  display: grid; place-items: center;
+  font-size: 16px; font-weight: var(--fw-bold); color: #fff;
+  letter-spacing: 0;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, .18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 2px 6px rgba(16, 32, 40, .14);
+}
+.comp-icon--teal   { background: linear-gradient(160deg, #46bcb0, #159e91 55%, #0a6a61); }
+.comp-icon--blue   { background: linear-gradient(160deg, #66bcf0, #2b86c9 55%, #1d5f92); }
+.comp-icon--indigo { background: linear-gradient(160deg, #8f9dfb, #5b62d6 55%, #3d43a3); }
+.comp-icon--purple { background: linear-gradient(160deg, #c58cf5, #9659d6 55%, #6b3ba0); }
+.comp-icon--orange { background: linear-gradient(160deg, #ffc06b, #f0932b 55%, #bd6a12); }
+.comp-icon--rose   { background: linear-gradient(160deg, #ff97a8, #ef5f77 55%, #b93a52); }
+.comp-icon--gray   { background: linear-gradient(160deg, #b9c0c6, #8b959d 55%, #5f686f); }
+.comp-card__last {
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+  font-size: var(--fs-sm); color: var(--fg-muted);
+}
+.comp-card__pipes { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.comp-card__foot {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2);
+  /* UI-10: cards in a row have equal height but the action area was not pinned to the bottom — the first
+     row's three Release buttons landed at 462/462/511. margin-top:auto pushes the footer to the card
+     bottom, so every button in a row returns to one baseline. */
+  margin-top: auto; padding-top: var(--sp-4); border-top: 1px solid var(--bd-subtle);
+}
+
+/* ---------------------------------------------------------------- Version badges */
+
+/* The version went from "two stacked blocks" to "one horizontal pill":
+   the two blocks each took 96px across two lines and squeezed the card body to a single line;
+   now label and value share a row and the card can show one more line of description. */
+.ver-badge {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  padding: 5px 10px; border-radius: var(--radius-sm);
+  background: var(--bg-inset); min-width: 0;
+}
+.ver-badge__label { font-size: var(--fs-xs); color: var(--fg-subtle); white-space: nowrap; }
+.ver-badge__value {
+  font-family: var(--font-mono); font-size: var(--fs-md);
+  font-weight: var(--fw-semibold); color: var(--fg-strong);
+  font-variant-numeric: tabular-nums;
+}
+.ver-badge--neutral { background: var(--bg-inset); }          /* current version: neutral */
+.ver-badge--brand { background: var(--brand-50); }            /* next version: brand emphasis */
+.ver-badge--brand .ver-badge__value { color: var(--brand-700); }
+.ver-badge--brand .ver-badge__label { color: var(--brand-700); }
+
+.chip--env { background: var(--brand-50); color: var(--brand-700); font-weight: var(--fw-medium); }
+/* Star for the default binding: shown only inside the binding chip, so it is obvious which pipeline a release will take */
+.chip__star { color: var(--brand-700); font-size: 10px; line-height: 1; }
+
+/* ---------------------------------------------------------------- Release ledger table */
+
+/* One row = one release; build / deployment / test / release / post-release each get a column */
+.release-table { min-width: 960px; }
+.release-table th, .release-table td { white-space: nowrap; }
+/* The table no longer runs to the viewport edge: a little horizontal breathing room, and tighter rows, so 14 rows fit on one screen */
+.release-table th, .release-table td { padding-left: 10px; padding-right: 10px; }
+.release-table td:first-child, .release-table th:first-child { padding-left: var(--sp-5); }
+.release-table td:last-child, .release-table th:last-child { padding-right: var(--sp-5); }
+
+.release-table th.stage-col { text-align: center; }
+
+/* With lights a stage column can reach 176px and eight columns push the table past 1.6k. On horizontal
+   scroll, "status / component" are pinned left, otherwise by column five you no longer know whose release
+   this is. The second column's left comes from JS, which writes the actual rendered width into
+   --rel-col1 (Chinese and English badges differ, and CSS cannot compute it). */
+.release-table thead th:nth-child(1), .release-table tbody td:nth-child(1) {
+  position: sticky; left: 0; z-index: 2; background: var(--bg-surface);
+}
+.release-table thead th:nth-child(2), .release-table tbody td:nth-child(2) {
+  position: sticky; left: var(--rel-col1, 44px); z-index: 2; background: var(--bg-surface);
+}
+.release-table thead th:nth-child(3), .release-table tbody td:nth-child(3) {
+  position: sticky; left: var(--rel-col2, 140px); z-index: 2; background: var(--bg-surface);
+  box-shadow: 6px 0 8px -6px rgba(16, 32, 40, .22);
+}
+.release-table thead th:nth-child(1),
+.release-table thead th:nth-child(2),
+.release-table thead th:nth-child(3) {
+  z-index: 3; background: var(--bg-surface-2);
+}
+.release-table tbody tr:hover td:nth-child(1),
+.release-table tbody tr:hover td:nth-child(2),
+.release-table tbody tr:hover td:nth-child(3) {
+  background: var(--bg-hover);
+}
+/* Selected rows keep the brand tint, including the sticky columns (which have their own
+   background rule and would otherwise stay grey while the rest of the row is highlighted). */
+.release-table tbody tr.is-selected td,
+.release-table tbody tr.is-selected:hover td:nth-child(1),
+.release-table tbody tr.is-selected:hover td:nth-child(2),
+.release-table tbody tr.is-selected:hover td:nth-child(3) {
+  background: var(--brand-50);
+}
+/* Non-standard stage: de-emphasised, so it is obvious it is not part of the standard release flow */
+.release-table th.stage-col--extra { color: var(--fg-subtle); font-family: var(--font-mono); }
+.release-table th.ops-col { text-align: right; }
+
+.rel-row__title { font-weight: var(--fw-semibold); color: var(--fg-strong); }
+.rel-row__title:hover { color: var(--brand-600); }
+.rel-row__sub {
+  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+  font-size: var(--fs-xs); color: var(--fg-muted); margin-top: 2px;
+}
+/* Labels of this release, next to "v1.2.3 by alice" rather than in a column of their own. */
+.rel-row__tags { display: inline-flex; align-items: center; gap: 4px; }
+.rel-row__tags .chip { font-size: 11px; padding: 0 6px; line-height: 18px; }
+.rel-row__ops { text-align: right; }
+.rel-row__ops > * + * { margin-left: var(--sp-2); }
+
+/* Stage cell: conclusion dot + field lights on one line.
+   "—" (this pipeline has no such stage) and "skipped" must look different: the former is fainter.
+   This cell no longer carries a duration: the last column already totals it, and repeating it 5–8 times
+   would only widen every column. */
+/* Centred under its header. The selector has to outrank `.table td` (0,1,1): the generic cell rule
+   asks for left alignment, and plain `.stage-cell` lost to it -- the header was centred while every
+   dot sat 33px to the left of it, which reads as a column that has slipped. */
+.release-table td.stage-cell { text-align: center; white-space: nowrap; }
+.stage-cell .badge { justify-content: center; }
+.stage-cell > * + * { margin-left: 7px; }
+.stage-cell__none { color: var(--fg-subtle); }
+
+/* A ledger row is scanned across 5–8 stages, and a 12px conclusion dot cannot be told apart by colour on a
+   scaled screen, so **this column's** dot is doubled (24px + 4px ring). The first column, Status, does not
+   scale with it: it marks the whole row's conclusion and does not need to match small lights. Field lights
+   double to 16px too; the report block on the run detail page stays 8px — there they are read line by
+   line, and bigger dots would only stretch each row. */
+.stage-cell .status-dot {
+  width: 24px; height: 24px; flex: 0 0 24px;
+  box-shadow: 0 0 0 4px var(--sd-bg, transparent);
+}
+.stage-cell .status-dot.is-skipped,
+.stage-cell .status-dot.is-pending {
+  box-shadow: inset 0 0 0 3px currentColor, 0 0 0 4px var(--sd-bg, transparent);
+}
+.stage-cell .status-dot.is-running { animation-name: status-dot-pulse-lg; }
+/* The shared keyframes ring is 5px (for a 12px dot); a 24px dot needs a bigger ring to be visible */
+@keyframes status-dot-pulse-lg { 50% { box-shadow: 0 0 0 9px var(--sd-bg, transparent); } }
+@media (prefers-reduced-motion: reduce) { .stage-cell .status-dot.is-running { animation: none; } }
+
+.stage-cell .rag-dots { gap: 3px; margin-left: 8px; }
+.stage-cell .rag-dot { width: 16px; height: 16px; flex: 0 0 16px; }
+/* The hit area still consumes the whole gap (16 + 3), so adjacent dots meet at the midline without fighting over the tooltip */
+.stage-cell .rag-dot::after { inset: -1.5px; }
+
+/* Field-level RAG lights (2.11.0): at most 10 per cell, 8px with a 2px gap.
+   Green drops to 35% — ten green items form a faint row and amber/red jump out on their own; grey dots
+   (a field with no verdict) are hollow, so the Nth light is always the same check. */
+.rag-dots { display: inline-flex; align-items: center; gap: 2px; margin-left: 5px; vertical-align: middle; }
+/* An 8px dot is too small to stop on pixel-precisely, so title would never appear. ::after grows the hit
+   area to 12px (exactly consuming the 2px gap, so adjacent dots meet at the midline and do not fight over
+   the tooltip) while the visual size stays the same. */
+.rag-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; display: inline-block;
+  position: relative; cursor: help; }
+.rag-dot::after { content: ''; position: absolute; inset: -2px; border-radius: 50%; }
+.rag-dot.is-green { background: var(--success-fg); opacity: .45; }
+.rag-dot.is-amber { background: var(--warn-fg); }
+.rag-dot.is-red { background: var(--failed-fg); }
+.rag-dot.is-none { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bd-strong); }
+
+/* Report block on the run detail page: one-sentence summary + one line per field (light / label / value) */
+.stage-report {
+  margin: 0 0 var(--sp-4); padding: var(--sp-3) var(--sp-4);
+  background: var(--bg-inset); border-radius: var(--radius-sm);
+}
+.stage-report__summary { font-size: var(--fs-sm); color: var(--fg-strong); margin-bottom: var(--sp-2); }
+.stage-report__rows { display: flex; flex-direction: column; gap: 3px; }
+.stage-report__row { display: flex; align-items: baseline; gap: var(--sp-3); font-size: var(--fs-sm); }
+.stage-report__dot { display: inline-flex; align-items: center; }
+.stage-report__label { flex: 0 0 auto; min-width: 76px; color: var(--fg-muted); }
+.stage-report__value { color: var(--fg); word-break: break-all; }
+.stage-report__value a { color: var(--brand-600); }
+/* The detail page is a read-item-by-item context, so green is no longer dimmed: here "green" must be distinguishable from "no report" (hollow grey dot) */
+.stage-report .rag-dot.is-green { opacity: .9; }
+.stage__summary { color: var(--fg-muted); }
+
+/* Configurator for the release ledger's stage columns (2.10.0: reorder / rename / show-hide; the configuration lives server-side and is shared per application) */
+.col-pick__list {
+  display: flex; flex-direction: column;
+  max-height: 320px; overflow: auto;
+  border: 1px solid var(--bd-subtle); border-radius: var(--radius-md);
+}
+.col-pick__row {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--bd-subtle);
+}
+.col-pick__row:last-child { border-bottom: 0; }
+.col-pick__row:hover { background: var(--bg-hover); }
+.col-pick__handle {
+  flex: 0 0 auto; cursor: grab; color: var(--fg-subtle);
+  user-select: none; letter-spacing: -1px; line-height: 1; font-size: var(--fs-md);
+}
+.col-pick__handle:active { cursor: grabbing; }
+.col-pick__name { flex: 0 0 auto; max-width: 200px; min-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.col-pick__label { flex: 1 1 140px; min-width: 110px; }
+.col-pick__quick { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); flex-wrap: wrap; }
+@media (max-width: 560px) {
+  /* Narrow screens: the display-name field takes its own line instead of squeezing everything */
+  .col-pick__row { flex-wrap: wrap; }
+  .col-pick__label { flex: 1 1 100%; }
+}
+
+/* ---------------------------------------------------------------- Segmented control */
+
+/* Note: the run detail page uses .tabs/.tab (underline style); this is the standalone .seg (pill style) */
+.seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--bg-inset); border-radius: var(--radius-sm); }
+.seg__item {
+  padding: 4px var(--sp-4); border: 0; border-radius: 6px;
+  background: transparent; color: var(--fg-muted);
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.seg__item:hover { color: var(--fg-strong); }
+.seg__item.is-active { background: var(--bg-surface); color: var(--brand-700); box-shadow: var(--shadow-xs); }
+
+/* Page-level tabs (credentials): a row of their own under the header, pulled up against it. */
+.page-tabs {
+  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+  margin: calc(-1 * var(--sp-3)) 0 var(--sp-5);
+}
+
+/* ---------------------------------------------------------------- Credential management */
+
+.cred-list {
+  display: flex; flex-direction: column;
+  background: var(--bg-surface);
+  border: 1px solid var(--bd-subtle); border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.cred-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--bd-subtle);
+  transition: background var(--dur-fast) var(--ease);
+}
+.cred-item:last-child { border-bottom: 0; }
+.cred-item:hover { background: var(--bg-surface-2); }
+
+.cred-item__main { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.cred-item__title {
+  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+  font-weight: var(--fw-semibold); color: var(--fg-strong);
+}
+.cred-item__meta {
+  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+  font-size: var(--fs-sm); color: var(--fg-muted);
+}
+.cred-item__id { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--fg-subtle); }
+.cred-item__fid { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--fg-subtle); }
+.cred-item__fields { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.cred-item__side { display: flex; align-items: center; gap: var(--sp-2); }
+
+.cred-form { display: flex; flex-direction: column; gap: var(--sp-4); }
+.cred-form__fields {
+  display: flex; flex-direction: column; gap: var(--sp-4);
+  padding: var(--sp-4); border-radius: var(--radius-md);
+  background: var(--bg-inset); border: 1px solid var(--bd-subtle);
+}
+.cred-form__sep {
+  margin-top: var(--sp-2); padding-top: var(--sp-3);
+  border-top: 1px solid var(--bd-subtle);
+  font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--fg-strong);
+}
+.cred-form__req { color: var(--failed-fg); }
+
+/* UI-P2-7: structured editor for a type definition — field rows + injector section.
+   A field row is a two-row grid (main row + sub row) with explicit grid-template-columns rather than
+   flex-wrap: the old 120px flex basis squeezed five small controls into five columns, leaving
+   id/display name/type half width each with no visible wrapping. */
+.cred-fields { display: flex; flex-direction: column; gap: var(--sp-3); }
+.cred-field-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-2); align-items: start;
+  padding: var(--sp-3); border-radius: var(--radius-md);
+  background: var(--bg-inset); border: 1px solid var(--bd-subtle);
+}
+.cred-field-row__main {
+  grid-column: 1; min-width: 0;
+  display: grid; gap: var(--sp-2) var(--sp-3);
+  grid-template-columns: 96px minmax(0, 1fr) 112px 52px 52px;
+  align-items: start;
+}
+.cred-field-row__sub {
+  grid-column: 1; min-width: 0;
+  display: grid; gap: var(--sp-2) var(--sp-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.cred-field-mini { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.cred-field-mini > span { font-size: var(--fs-xs); color: var(--fg-subtle); white-space: nowrap; }
+/* A checkbox is a 16px control and must not be stretched to 46px along with the inputs */
+.cred-field-mini--cb { align-items: center; }
+.cred-field-mini--cb > input { width: 16px; height: 16px; margin: 0; flex: 0 0 auto; }
+.cred-field-mini--cb > span { white-space: nowrap; }
+.cred-field-row__del { grid-column: 2; grid-row: 1 / span 2; align-self: start; color: var(--fg-subtle); }
+/* Narrow screens: two columns on the main row, one on the sub row; the required/secret row still fits side by side */
+@media (max-width: 560px) {
+  .cred-field-row__main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .cred-field-row__main > .cred-field-mini:nth-child(1),
+  .cred-field-row__main > .cred-field-mini:nth-child(2),
+  .cred-field-row__main > .cred-field-mini:nth-child(3) { grid-column: span 3; }
+  .cred-field-row__sub { grid-template-columns: minmax(0, 1fr); }
+}
+
+.cred-injs { display: flex; flex-direction: column; gap: var(--sp-3); }
+.cred-inj {
+  padding: var(--sp-3); border-radius: var(--radius-md);
+  background: var(--bg-inset); border: 1px solid var(--bd-subtle);
+}
+.cred-inj__head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.cred-inj__title { font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--fg-strong); }
+.cred-inj__rows { display: flex; flex-direction: column; gap: var(--sp-2); }
+.cred-inj__row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.4fr) auto;
+  gap: var(--sp-2); align-items: center;
+}
+.cred-inj__row .input { min-width: 0; }
+.cred-inj__eq { color: var(--fg-subtle); font-family: var(--font-mono); }
+
+/* ---------------------------------------------------------------- Context panel */
+.ctx-row {
+  display: flex; align-items: baseline; gap: var(--sp-2);
+  padding: var(--sp-2) 0; border-bottom: 1px solid var(--bd-subtle);
+  font-size: var(--fs-sm); flex-wrap: wrap;
+}
+.ctx-row:last-child { border-bottom: none; }
+.ctx-key {
+  flex: 0 0 auto; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; padding: 0; border: none; background: none; cursor: pointer;
+  color: var(--accent-fg); font-size: var(--fs-sm); font-weight: var(--fw-medium);
+  font-family: var(--font-mono);
+}
+.ctx-key:hover { text-decoration: underline; }
+.ctx-tag {
+  flex: 0 0 auto; padding: 1px 6px; border-radius: var(--radius-sm);
+  background: var(--bg-inset); border: 1px solid var(--bd-subtle);
+  color: var(--fg-subtle); font-size: var(--fs-xs);
+}
+.ctx-value {
+  /* No grow: the value must sit right next to "view"; filling the row would push the button out of sight */
+  flex: 0 1 auto; max-width: 62%; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: var(--fg-muted); font-size: var(--fs-xs);
+}
+/* "View" follows the summary — the two are one unit, and too much distance hides what it refers to */
+.ctx-open {
+  flex: 0 0 auto;
+  padding: 1px 8px; border-radius: var(--radius-sm); border: 1px solid transparent;
+  background: transparent; color: var(--brand-600); font-size: var(--fs-xs);
+  cursor: pointer; white-space: nowrap;
+}
+.ctx-open:hover { background: var(--brand-50); border-color: var(--brand-100); }
+
+/* Component ↔ pipeline binding editor: one binding per row (pipeline / environment / display name / delete) */
+.pipe-rows { display: flex; flex-direction: column; gap: var(--sp-3); }
+.pipe-row {
+  padding: var(--sp-3); border-radius: var(--radius-md);
+  background: var(--bg-inset); border: 1px solid var(--bd-subtle);
+}
+.pipe-row__main {
+  display: grid; gap: var(--sp-2) var(--sp-3); align-items: start;
+  /* The row starts with a "default" radio; the next three columns are pipeline / environment / display name, with delete at the end */
+  grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 1fr) auto;
+}
+/* Centre the radio on the input's midline: there is a 16px field label above (11px text + 2px gap) */
+.pipe-row__default { display: flex; justify-content: center; padding-top: 20px; }
+.pipe-row__default input { width: 15px; height: 15px; accent-color: var(--brand-500); cursor: pointer; }
+.pipe-mini { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.pipe-mini > span { font-size: var(--fs-xs); color: var(--fg-subtle); white-space: nowrap; }
+/* Parameters are collapsible: not expanded when there are many bindings, and the title carries the count so you can see at a glance whether presets exist */
+.pipe-row__params { margin-top: var(--sp-3); }
+.pipe-row__params > summary {
+  display: flex; align-items: center; gap: 4px;
+  list-style: none; cursor: pointer; user-select: none;
+  font-size: var(--fs-xs); color: var(--fg-muted);
+  padding: 2px 0;
+}
+.pipe-row__params > summary::-webkit-details-marker { display: none; }
+.pipe-row__params > summary::before {
+  content: '▸'; color: var(--fg-subtle); font-size: 10px; transition: transform var(--dur-fast) var(--ease);
+}
+.pipe-row__params[open] > summary::before { content: '▾'; }
+.pipe-row__params > summary:hover { color: var(--fg-strong); }
+.pipe-row__params > div { margin-top: var(--sp-3); }
+/* Narrow screens: one control per row (minmax holds the minimum width, otherwise the select's intrinsic width widens the modal) */
+@media (max-width: 560px) {
+  .pipe-row__main { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .pipe-row__main > .pipe-mini { grid-column: 2; min-width: 0; }
+  .pipe-row__main > .pipe-mini > .select,
+  .pipe-row__main > .pipe-mini > .input { width: 100%; max-width: 100%; }
+  .pipe-row__main > .pipe-row__default { grid-column: 1; grid-row: 1; padding-top: 22px; }
+  .pipe-row__main > .btn { grid-column: 3; grid-row: 1; }
+}
+
+/* ---------------------------------------------------------------- Sign-in page */
+
+/* Only appears when the backend returns 401: a zero-configuration environment (no users at all) never sees it */
+.login {
+  position: fixed; inset: 0; z-index: 120;
+  display: grid; place-items: center; padding: var(--sp-6);
+  background: var(--bg-app);
+}
+.login__card {
+  width: min(380px, 100%);
+  background: var(--bg-surface); border: 1px solid var(--bd-subtle);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-card);
+  padding: var(--sp-7);
+}
+.login__brand { display: flex; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-6); }
+.login__title { font-size: var(--fs-lg); font-weight: var(--fw-bold); color: var(--fg-strong); letter-spacing: -.4px; }
+.login__sub { font-size: var(--fs-sm); color: var(--fg-muted); margin-top: 2px; }
+.login__reason {
+  margin-bottom: var(--sp-4); padding: 8px 10px;
+  background: var(--warn-bg); color: var(--warn-fg);
+  border-radius: var(--radius-sm); font-size: var(--fs-sm);
+}
+.login__form { display: flex; flex-direction: column; gap: var(--sp-4); }
+.login__submit { width: 100%; height: 36px; margin-top: var(--sp-2); }
+.login__error { min-height: 1em; font-size: var(--fs-sm); color: var(--failed-fg); }
+.login__hint { margin-top: var(--sp-5); font-size: var(--fs-xs); color: var(--fg-subtle); line-height: 1.7; }
+.login__hint code { color: var(--fg-muted); }
+
+/* ---------------------------------------------------------------- Users and roles */
+
+.user-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 9px 0 6px; border-radius: var(--radius-pill);
+  background: var(--bg-inset); border: 0; color: var(--fg-default);
+  font-size: var(--fs-sm); cursor: pointer;
+}
+.user-chip:hover { background: var(--bd-subtle); }
+.user-chip__avatar {
+  width: 18px; height: 18px; border-radius: 50%; flex: 0 0 18px;
+  display: grid; place-items: center;
+  background: linear-gradient(160deg, var(--brand-400), var(--brand-600));
+  color: #fff; font-size: 10px; font-weight: var(--fw-bold);
+}
+.user-chip__role { font-size: var(--fs-xs); color: var(--fg-subtle); }
+
+.role-tag {
+  display: inline-flex; align-items: center; height: 19px; padding: 0 8px;
+  border-radius: var(--radius-pill); font-size: var(--fs-xs); font-weight: var(--fw-semibold);
+  background: var(--bg-inset); color: var(--fg-muted);
+}
+.role-tag--admin { background: var(--brand-50); color: var(--brand-700); }
+
+.user-table td { vertical-align: middle; }
+.user-table .mono { color: var(--fg-subtle); }
+
+/* UI-18: the applications column stays on one line. Chips used to wrap, row heights jumped between
+   48/66/86 and the status badge on the right floated up and down; extra applications fold into "+N",
+   with the full list in the tooltip. */
+.user-table .app-chips { display: flex; gap: 6px; flex-wrap: nowrap; overflow: hidden; }
+.user-table .app-chip {
+  max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* UI-03: the action column is pinned right. On a phone the table is 715px in a 364px container and the
+   primary actions start off-screen, so users had to scroll blind; pinned, "reset password / disable /
+   delete" are at hand wherever you are. */
+.table--sticky-actions th:last-child,
+.table--sticky-actions td:last-child {
+  position: sticky; right: 0; z-index: 1;
+  background: var(--bg-surface);
+  box-shadow: -14px 0 14px -14px rgba(16, 32, 40, .45);
+}
+.table--sticky-actions tbody tr:hover td:last-child { background: var(--bg-hover); }
+
+/* On narrow screens the four buttons collapse into one "⋯", so the pinned column takes 40px instead of 350px */
+.acts-more { display: none; }
+@media (max-width: 700px) {
+  .user-table .acts { display: none; }
+  .acts-more { display: inline-flex; }
+}
+
+/* Sign-in / sign-up switch: a segmented control, which reads more like "two states of one card" than two text links */
+.login__tabs {
+  display: flex; gap: 3px; padding: 3px; margin-bottom: var(--sp-5);
+  background: var(--bg-inset); border-radius: var(--radius-sm);
+}
+.login__tab {
+  flex: 1; height: 30px; border: 0; border-radius: calc(var(--radius-sm) - 3px);
+  background: transparent; color: var(--fg-muted);
+  font-size: var(--fs-sm); font-weight: var(--fw-medium); cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.login__tab:hover { color: var(--fg-strong); }
+.login__tab.is-on {
+  background: var(--bg-surface); color: var(--fg-strong);
+  font-weight: var(--fw-semibold); box-shadow: var(--shadow-xs);
+}
+
+/* Members table on small screens: status and last login can wait, member/role/actions must fit.
+   Without hiding them the role column gets squeezed into a vertical "A d m i n". */
+@media (max-width: 560px) {
+  .user-table th:nth-child(3), .user-table td:nth-child(3),
+  .user-table th:nth-child(4), .user-table td:nth-child(4) { display: none; }
+  .user-table td { white-space: nowrap; }
+  .user-table .select--sm { max-width: 92px; }
+}
+
+/* Narrow-screen card header: title and right-hand controls each take a row.
+   Otherwise "Context (27 keys)" is squeezed into two lines by the search box and reads like two things. */
+@media (max-width: 560px) {
+  .card__head { flex-wrap: wrap; align-items: flex-start; }
+  .card__head > :not(:first-child) { flex: 1 1 100%; min-width: 0; }
+  .card__title {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+}
+
+
+/* Scheduled-task table: six columns do not fit on narrow screens; "last run" yields first (the next run is what matters) */
+@media (max-width: 760px) {
+  .schedule-table th:nth-child(5), .schedule-table td:nth-child(5) { display: none; }
+  .schedule-table td { white-space: nowrap; }
+}
+
+/* Built-in run metadata (run_id / component / application_id…): separated from user parameters */
+.ctx-tag--builtin { background: var(--brand-50); color: var(--brand-700); border-color: transparent; }
+
+/* Role list: one role per row, with room for the delete button on the right */
+.role-row {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 12px;
+  align-items: center; padding: 10px 0;
+  border-bottom: 1px solid var(--bd-subtle);
+}
+.role-row:last-child { border-bottom: 0; }
+.role-row > div:nth-child(2) { grid-column: 1 / 2; }
+
+/* ---------------------------------------------------------------- Pipeline step rows */
+/* One row: name / module / gate / dependencies / description. Name and description may truncate, but both must show their beginning. */
+.wf-step { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.wf-step__name {
+  min-width: 190px; max-width: 280px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* The description column takes the remaining width (up to 560), truncating far less than a fixed 360; it is still one row, with title as the safety net */
+.wf-step__desc {
+  flex: 1 1 auto; min-width: 0; max-width: 560px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* UI-09: at 390px the description column is squeezed to about 40px and everything becomes "ansib…".
+   Narrow screens switch to two rows: the name fills the first, chips and description share the second,
+   and the description wraps instead of truncating. */
+@media (max-width: 600px) {
+  .wf-step { flex-wrap: wrap; row-gap: var(--sp-2); }
+  .wf-step__name { min-width: 0; max-width: none; width: 100%; white-space: normal; }
+  .wf-step__desc {
+    order: 9; width: 100%; max-width: none; white-space: normal;
+    color: var(--fg-muted); font-size: var(--fs-sm);
+  }
+}
+
+/* UI-19: at 390px the reading order of a run card breaks down — the badge owns a column, the duration
+   hangs alone on the right, the progress bar is pressed to the bottom. Narrow screens switch to two rows:
+   row one "status + duration (right-aligned)", row two the whole main block (workflow, stage dots,
+   progress bar). */
+@media (max-width: 600px) {
+  .run-item {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: var(--sp-3); align-items: center;
+    padding: var(--sp-4);
+  }
+  .run-item > .badge { grid-column: 1; grid-row: 1; justify-self: start; }
+  .run-item__side { grid-column: 2; grid-row: 1; justify-self: end; }
+  .run-item__main { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* UI-08: audit detail. Collapsed it is one line with the full text on hover; expanded it wraps and shows the complete JSON as is. */
+.audit-details { max-width: 280px; }
+.audit-details summary {
+  cursor: pointer; list-style: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--fg-muted); font-family: var(--font-mono); font-size: var(--fs-xs);
+}
+.audit-details summary::-webkit-details-marker { display: none; }
+.audit-details summary::before { content: '▸ '; color: var(--fg-subtle); }
+.audit-details[open] summary::before { content: '▾ '; }
+.audit-details[open] { max-width: 460px; }
+.audit-details__body {
+  margin: var(--sp-2) 0 0; padding: var(--sp-3);
+  background: var(--bg-inset); border-radius: var(--radius-xs);
+  font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.5;
+  white-space: pre-wrap; word-break: break-all; max-height: 220px; overflow: auto;
+}
+
+/* ---------------------------------------------------------------- Touch targets (UI-17) */
+/* On phones the 26px icon buttons and 32px card buttons are still short of 44px; this lifts them to 36–42,
+   which still fits the 54px top bar without stretching a screenful of content. */
+@media (max-width: 900px) {
+  .btn.btn--sm { height: 36px; padding: 0 12px; }
+  .btn.btn--icon.btn--sm { width: 36px; padding: 0; }
+  .input, .select, .textarea { min-height: 40px; }
+  .modal__close { width: 40px; height: 40px; }
+  .modal__foot .btn { height: 42px; }
+  .table .btn.btn--sm { height: 34px; }
+}
+
+/* The operator in a run entry: a 12px line icon in the same colour family as the text */
+.run-actor { display: inline-flex; align-items: center; gap: 5px; }
+.run-actor__icon { display: inline-flex; color: var(--fg-subtle); }
+
+/* UI-17 (2.5.1): high-frequency icon buttons on phones get 44×44. 36px is "clickable", 44px is "no aiming
+   needed" — in the retest ☰ and ⋯ were the last two targets at 36/26px. The account chip also goes from
+   26px to 34px tall: it doubles as the "current identity" entry, and a stray double tap logging you out
+   is too expensive. */
+@media (max-width: 600px) {
+  /* Specificity matches base.css's .btn.btn--icon.btn--sm (0,4,0) — one class short and it is pushed back to 36px */
+  .app__topbar .btn.btn--icon.btn--sm,
+  .table .btn.acts-more { width: 44px; height: 44px; }
+  .user-chip { height: 34px; padding: 0 10px 0 6px; }
+  .user-chip__avatar { width: 22px; height: 22px; flex: 0 0 22px; font-size: 11px; }
+}
+
+/* The top bar must yield on narrow screens: the role text is twice as long as the name, and without it
+   neither Chinese nor English crosses the right edge. The name stays and truncates — people are
+   recognised by name, and the role lives in the account popover. */
+@media (max-width: 420px) {
+  .user-chip { max-width: 104px; }
+  .user-chip__name {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  }
+  .user-chip__role { display: none; }
+}
+@media (max-width: 380px) {
+  .user-chip { max-width: 84px; }
+  .topbar__right > .select { max-width: 84px; flex: 0 1 84px; min-width: 0; }
+}
+
+/* 320px (iPhone SE 1st gen): the account name still cost 84px, which squeezed "Release policy" down
+   to "Relea…". The avatar identifies the account well enough at this width, and the name is still
+   in the account popover. */
+@media (max-width: 340px) {
+  .user-chip { max-width: 34px; padding: 0 6px; }
+  .user-chip__name { display: none; }
+  .topbar__right > .select { max-width: 76px; flex: 0 1 76px; }
+}
+
+/* Mobile panel for account actions: one action per row, like a system share sheet rather than four grey pills */
+.sheet-action {
+  display: flex; align-items: center; width: 100%; min-height: 44px;
+  padding: 0 var(--sp-4); border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--fg-default);
+  font-size: var(--fs-base); font-family: inherit; text-align: left; cursor: pointer;
+}
+.sheet-action:hover { background: var(--bg-hover); }
+.sheet-action:disabled { color: var(--fg-subtle); cursor: not-allowed; }
+.sheet-action--danger { color: var(--failed-fg); }
+
+/* ---------------------------------------------------------------- Component list view (2.17.0) */
+
+/* The list view exists for one reason: batch operations — select, then tag. So selection must be obvious
+   (checkbox on the left, tinted row) and the bulk bar must sit against the top of the table rather than
+   floating elsewhere. */
+.comp-list { display: flex; flex-direction: column; gap: var(--sp-3); }
+
+.bulkbar {
+  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+  padding: 8px 12px; border-radius: var(--radius-md);
+  background: var(--brand-50); border: 1px solid var(--brand-100);
+}
+.bulkbar[hidden] { display: none; }
+.bulkbar__count { font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--brand-700); }
+.bulkbar__hint { margin-left: auto; font-size: var(--fs-xs); color: var(--fg-muted); }
+
+.comp-table { min-width: 900px; }
+.comp-table th, .comp-table td { white-space: nowrap; }
+.comp-table .comp-col-check { width: 38px; padding-right: 0; }
+.comp-table .comp-col-version { font-variant-numeric: tabular-nums; }
+.comp-table .comp-col-acts { text-align: right; }
+.comp-table .comp-col-acts .btn { white-space: nowrap; }
+
+/* "Show columns": one class per hidden column, never an inline style — the breakpoints below have
+   to keep winning, so a column a phone drops stays dropped whatever the preference says. */
+.comp-table.is-off-tags .comp-col-tags,
+.comp-table.is-off-version .comp-col-version,
+.comp-table.is-off-last .comp-col-last,
+.comp-table.is-off-owner .comp-col-owner { display: none; }
+
+/* The list view in the wide tier: automatic layout, and nothing declared. The extra pixels are
+   shared in proportion to what each column holds, so the component name (the one column with a
+   title, a slug and often a template chip) grows the most without swallowing the row. Declaring
+   widths here — percentages or `1%` — either bunches the narrow columns at the right edge or
+   leaves a band of nothing where a hidden column used to be. */
+.comp-table th.comp-col-check { width: 44px; }
+
+.comp-check { width: 15px; height: 15px; margin: 0; accent-color: var(--brand-500); cursor: pointer; }
+
+.comp-row { cursor: pointer; }
+.comp-row.is-selected { background: var(--brand-50); }
+/* A selected row must not fall back to the ordinary grey on hover, otherwise "which rows did I pick" blinks out */
+.comp-row.is-selected:hover { background: var(--brand-50); }
+
+.comp-row__ident { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.comp-row__names { min-width: 0; }
+.comp-row__title { font-weight: var(--fw-semibold); color: var(--fg-strong); }
+.comp-row__name { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--fg-subtle); }
+.comp-row__tags { display: flex; flex-wrap: wrap; gap: 4px; max-width: 300px; }
+/* Tags in the dialog (target components / preview / existing tags): do not inherit the table's 300px cap, or half the card on the right is empty */
+.label-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Candidates for removing a tag can be many (the union of the selected objects' tags): cap the height and scroll rather than pushing the dialog off-screen */
+.label-chips--scroll { max-height: 132px; overflow-y: auto; padding: 2px; }
+/* Narrow screens move tags into the component cell: shown only at <=600px (see the media query at the end of the file) */
+.comp-row__tags--compact { display: none; }
+.comp-row__next {
+  margin-left: 6px; font-size: var(--fs-xs); color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+.comp-row__last {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  font-size: var(--fs-sm); color: var(--fg-muted);
+}
+
+/* Narrow screens yield "owner / version" first: checkbox, component name, tags and last release are what batch operations need */
+@media (max-width: 900px) {
+  .comp-table { min-width: 640px; }
+  .comp-table .comp-col-owner, .comp-table .comp-col-version { display: none; }
+}
+/* On phones keep only "checkbox + component + tags + release": everything batch tagging needs is in those four columns, and the card view covers the rest */
+@media (max-width: 600px) {
+  .comp-table { min-width: 0; }
+  .comp-table .comp-col-last { display: none; }
+  .comp-table .comp-col-acts .btn { padding-left: 10px; padding-right: 10px; }
+  /* No separate tag column on phones (auto layout squeezes it to one tag wide); tags move under the component name */
+  .comp-table th.comp-col-tags, .comp-table td.comp-col-tags { display: none; }
+  .comp-row__tags--compact { display: flex; margin-top: 3px; max-width: none; }
+}
+
+/* ---------------------------------------------------------------- component templates (3.2.0) */
+
+/* Two-column field grid: `width: half` fields sit side by side, everything else spans both.
+   Collapses to one column below 720px so a half field never becomes a 140px input. */
+.schema-form { display: flex; flex-direction: column; gap: var(--sp-5); }
+.schema-form__group { display: flex; flex-direction: column; gap: var(--sp-4); }
+.schema-form__group-title {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--fg-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--bd-subtle);
+  padding-bottom: var(--sp-2);
+}
+.schema-form__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-4) var(--sp-5);
+}
+.schema-form__grid > .field--full { grid-column: 1 / -1; }
+@media (max-width: 720px) {
+  .schema-form__grid { grid-template-columns: minmax(0, 1fr); }
+}
+.field__req { color: var(--failed-fg); margin-left: 2px; font-weight: var(--fw-semibold); }
+.schema-form__check { display: inline-flex; align-items: center; gap: var(--sp-3); cursor: pointer; }
+.schema-form__picks { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.schema-form__pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px var(--sp-3);
+  border: 1px solid var(--bd-default);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  font-size: var(--fs-md);
+}
+.schema-form__pick:hover { background: var(--bg-hover); }
+.schema-form__pick input { margin: 0; }
+
+/* Values a component carries, on its card: small, per-field chips under the summary. */
+.comp-card__custom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+/* Template page: list on the left, editor or preview on the right. */
+.tpl-layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: var(--sp-6);
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .tpl-layout { grid-template-columns: minmax(0, 1fr); }
+}
+.tpl-list-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  position: sticky;
+  top: var(--sp-4);
+}
+@media (max-width: 900px) {
+  .tpl-list-pane { position: static; }
+}
+.tpl-list { display: flex; flex-direction: column; gap: 2px; }
+.tpl-list__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.tpl-list__item:hover { background: var(--bg-hover); }
+.tpl-list__item.is-active {
+  background: var(--bg-active);
+  border-color: var(--brand-200);
+}
+.tpl-list__name { font-weight: var(--fw-medium); color: var(--fg-strong); }
+.tpl-list__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--fg-subtle);
+}
+.tpl-list__empty { padding: var(--sp-3); }
+
+.tpl-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+.tpl-editor__title { margin: 0; font-size: var(--fs-xl); color: var(--fg-strong); }
+.tpl-editor__section { margin: 0; font-size: var(--fs-lg); color: var(--fg-strong); }
+.tpl-preview {
+  border: 1px dashed var(--bd-strong);
+  border-radius: var(--radius-md);
+  padding: var(--sp-5);
+  background: var(--bg-surface-2);
+}
+
+.tpl-field {
+  border: 1px solid var(--bd-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+.tpl-field[open] { border-color: var(--brand-200); }
+.tpl-field__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  cursor: pointer;
+  list-style: none;
+}
+.tpl-field__head::-webkit-details-marker { display: none; }
+.tpl-field__title { font-weight: var(--fw-medium); color: var(--fg-strong); }
+.tpl-field__key { font-size: var(--fs-xs); color: var(--fg-subtle); }
+.tpl-field__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: 0 var(--sp-4) var(--sp-4);
+  border-top: 1px solid var(--bd-subtle);
+  padding-top: var(--sp-4);
+}
+.tpl-field__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-4);
+}
+@media (max-width: 1100px) {
+  .tpl-field__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .tpl-field__grid { grid-template-columns: minmax(0, 1fr); }
+}
+.tpl-field__caret {
+  display: inline-block;
+  color: var(--fg-subtle);
+  transition: transform 0.15s ease;
+}
+.tpl-field[open] .tpl-field__caret { transform: rotate(90deg); }
+.schema-form__pick:has(input:checked) {
+  border-color: var(--brand-300);
+  background: var(--brand-50);
+  color: var(--brand-800);
+  font-weight: var(--fw-medium);
+}
+
+/* ---------------------------------------------------------------- Run ledger (3.3.0)
+
+   A ledger is a read-only projection of one run: a small label, the value, and the place it came
+   from in mono underneath. Two columns while there is width for them; one column below 720px,
+   because a ledger is read by scanning labels and a single column keeps the eye moving straight
+   down instead of zig-zagging.
+
+   Fields are separated by a top rule and nothing else. A painted grid background (the usual way
+   to get 1px lines from `gap`) leaves a grey hole wherever a two-column section has an odd
+   number of fields, which is most of them; whitespace plus the label/value contrast is enough.
+
+   A lone field left over on the last row spans the full width, otherwise its rule stops halfway
+   across the card and reads as a rendering bug. */
+.ledger-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden; border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+.ledger-grid--one { grid-template-columns: minmax(0, 1fr); }
+.ledger-field {
+  min-width: 0; padding: var(--sp-4) var(--sp-5);
+  border-top: 1px solid var(--bd-subtle);
+}
+.ledger-field--full { grid-column: 1 / -1; }
+.ledger-grid:not(.ledger-grid--one) > .ledger-field:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.ledger-label {
+  font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: .08em;
+  text-transform: uppercase; color: var(--fg-subtle); margin-bottom: var(--sp-1);
+}
+.ledger-value {
+  font-size: var(--fs-lg); line-height: 1.4; color: var(--fg-strong);
+  font-weight: var(--fw-medium); overflow-wrap: anywhere;
+}
+.ledger-value--emphasis { font-size: var(--fs-2xl); font-weight: var(--fw-semibold); letter-spacing: -.01em; }
+.ledger-value--empty { color: var(--fg-subtle); font-weight: var(--fw-regular); }
+.ledger-value--code { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.ledger-value--code pre { margin: 0; }
+.ledger-source {
+  margin-top: var(--sp-1); font-family: var(--font-mono); font-size: var(--fs-xs);
+  color: var(--fg-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ledger-list { display: flex; flex-direction: column; gap: var(--sp-1); }
+.ledger-list__item { display: flex; align-items: baseline; gap: var(--sp-3); font-size: var(--fs-sm); }
+/* The size sits next to its path, not at the card's far edge: `pick: all` is usually a full-width
+   field, and a right-aligned size there leaves the reader matching numbers to rows across 900px. */
+.ledger-list__path {
+  flex: 0 1 auto; max-width: 70%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--fg-default);
+}
+.ledger-list__size { color: var(--fg-subtle); font-size: var(--fs-xs); white-space: nowrap; }
+.ledger-list__more, .ledger-list__total { font-size: var(--fs-xs); color: var(--fg-subtle); }
+.ledger-warnings { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--warn-fg); }
+
+@media (max-width: 720px) {
+  .ledger-grid { grid-template-columns: minmax(0, 1fr); }
+  .ledger-field { padding: var(--sp-3) var(--sp-4); }
+  .ledger-value--emphasis { font-size: var(--fs-xl); }
+}
+
+/* Ledger editor: a section is a card holding its fields; the heading is editable in place. */
+.ledger-section {
+  border: 1px solid var(--bd-default); border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+.ledger-section__head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4); border-bottom: 1px dashed var(--bd-subtle);
+}
+.ledger-section__head > .input { max-width: 260px; }
+.ledger-section__body { padding: var(--sp-4); }

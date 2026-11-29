@@ -1,0 +1,34 @@
+; clearflight systemd unit template
+; install.sh substitutes @APP_DIR@ / @SERVICE_USER@ / @ENV_FILE@ / @HOST@ / @PORT@.
+;
+; Why root by default: steps are privilege-dropped to clearflight-runner (setuid),
+; and the run directory must be chowned to the run user. Started as a normal user, CLEARFLIGHT_DEMOTE
+; turns off automatically and workflows then run arbitrary commands as the service user --
+; not suitable for production.
+[Unit]
+Description=ClearFlight (lightweight CI/CD)
+Documentation=file://@APP_DIR@/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@SERVICE_USER@
+WorkingDirectory=@APP_DIR@
+EnvironmentFile=@ENV_FILE@
+ExecStart=@APP_DIR@/.venv/bin/python -m clearflight --host @HOST@ --port @PORT@
+
+Restart=on-failure
+RestartSec=3s
+
+; Give running tasks a moment to wrap up on stop (the engine handles SIGTERM)
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+; Do not assume a temp dir outside /tmp: ansible-runner uses the system temp
+PrivateTmp=false
+; Privilege drop needs the setuid capability, so NoNewPrivileges must stay off
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target

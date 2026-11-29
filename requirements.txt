@@ -1,0 +1,18 @@
+# Core dependencies (the FastAPI service)
+fastapi>=0.110
+uvicorn>=0.27
+PyYAML>=6.0
+Jinja2>=3.1
+
+# Editing component yml in the UI: round-trip write-back (comments, key order and quote style preserved)
+ruamel.yaml>=0.18
+
+# Execution backend: real ansible module execution (optional; falls back to the built-in executor)
+ansible-core>=2.15
+ansible-runner>=2.3
+
+# Database: the PostgreSQL driver (the only store since 2.15; the binary wheel bundles libpq, so no system dev package)
+psycopg[binary]>=3.2
+
+# Credential encryption: Fernet (optional; without it credentials are stored in plain text and the UI / API warn about it)
+cryptography>=42.0

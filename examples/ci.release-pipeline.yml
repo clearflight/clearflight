@@ -1,0 +1,315 @@
+# Standard release flow: build -> deployment -> test -> release -> post-release
+#
+# The recommended skeleton for "one formal release":
+#   build         build and package, producing a releasable artifact
+#   deployment    deploy to the target directory (chosen by deploy_target, see below)
+#   test          acceptance after deploy: smoke + regression + acceptance report
+#   release       formal release: tag the version, generate the release note, archive
+#   post-release  after release: health check, monitoring snapshot, notification
+#   rollback      runs when any stage above fails (on_failure): rollback + alert
+#
+# The unit of execution is still "one Ansible module execution":
+# module / playbook belong to Ansible; ClearFlight only handles orchestration, context and records.
+#
+# ------------------------------------------------------- a note on "environments"
+# The tool has **no** environment (staging / prod) concept -- it is an end-to-end customizable
+# workflow tool: "where to" and "how many environments" are defined by the workflow itself.
+#
+# The approach here: one `deploy_target` variable (default staging) picks the deploy directory
+# `{{ deploy_root }}/<deploy_target>`, and this single deployment stage performs the deploy.
+# To release elsewhere, change deploy_target (component params and runtime params both override it,
+# e.g. pass deploy_target=prod when starting the release); no tool-level change is needed.
+#
+# Do not confuse two things that look related but are not:
+#   - `env:` (workflow / stage / step level) injects **environment variables**, unrelated to release environments;
+#   - `env:` on a component binding is only a **discriminator label** for several pipelines on one component,
+#     defaults to default, and this workflow never reads it.
+name: release-pipeline
+trigger: auto
+description: The standard release flow build → deployment → test → release → post-release (rollback on failure)
+version: "1"
+
+vars:
+  app_name: sample-app
+  version: "1.0.0"
+  # Point this at the repository this pipeline builds. The bundle no longer ships a sample
+  # project, so the placeholder below is deliberately unreachable: set it here, or override it
+  # from the component's params, before running the pipeline.
+  repo_url: "https://github.com/your-org/your-repo.git"
+  # Deploy target: decides which {{ deploy_root }}/<deploy_target> directory is used.
+  # Defaults to staging; component params (components/sample-app.yml) or runtime params
+  # (deploy_target=prod in the run parameters) both override it -- switching environments is
+  # just a different value.
+  deploy_target: "staging"
+  # Application port after deploy (simulated by a local static server in this example).
+  # Offset per deploy target so concurrent staging / prod releases do not fight over one port.
+  health_port: "{{ 8123 + (1 if deploy_target == 'prod' else 0) }}"
+  # Deploy root
+  deploy_root: "{{ workspace }}/deploy"
+  deploy_dir: "{{ deploy_root }}/{{ deploy_target }}"
+
+env:
+  CI: "true"
+  PYTHONUNBUFFERED: "1"
+
+# Runs after any stage fails (for rollback + alerting)
+on_failure: [rollback]
+
+stages:
+  # ---------------------------------------------------------------- 1. build
+  - name: build
+    display: Build
+    steps:
+      - name: checkout
+        module: git
+        description: Clone the source (the ansible git module)
+        args:
+          repo: "{{ repo_url }}"
+          dest: "{{ workspace }}/src"
+        register: git_info
+        retries: 1
+        timeout: 120
+
+      - name: prepare-dist
+        module: file
+        description: Prepare the build artifact directory
+        needs: [checkout]
+        args:
+          path: "{{ workspace }}/dist"
+          state: directory
+
+      - name: run-build
+        module: command
+        description: Run the build script (the ansible command module)
+        needs: [prepare-dist]
+        args:
+          cmd: "python3 scripts/build.py --version {{ version }} --out {{ workspace }}/dist"
+          chdir: "{{ workspace }}/src"
+        register: build_out
+
+      - name: write-build-meta
+        module: copy
+        description: Write the build metadata (the ansible copy module)
+        needs: [run-build]
+        args:
+          dest: "{{ workspace }}/dist/BUILD_META.txt"
+          content: |
+            app={{ app_name }}
+            version={{ version }}
+            run_id={{ run_id }}
+            git={{ git_info.after }}
+
+      - name: package
+        module: command
+        description: Roll the releasable tar.gz
+        needs: [write-build-meta]
+        args:
+          cmd: "tar -czf {{ workspace }}/dist/{{ app_name }}-{{ version }}.tar.gz -C {{ workspace }}/dist sample-app-{{ version }} VERSION BUILD_INFO.json BUILD_META.txt"
+        register: pkg_out
+    artifacts:
+      - "dist/**/*.py"
+      - "dist/BUILD_INFO.json"
+      - "dist/BUILD_META.txt"
+      - "dist/VERSION"
+      - "dist/*.tar.gz"
+
+  # ---------------------------------------------------------------- 2. deployment
+  - name: deployment
+    display: Deploy
+    needs: [build]
+    steps:
+      - name: precheck
+        module: file
+        description: Make sure the deploy root exists
+        args:
+          path: "{{ deploy_root }}"
+          state: directory
+
+      - name: deploy
+        # Generic deploy playbook: knows only deploy_dir, with no environment concept
+        playbook: playbooks/deploy-dir.yml
+        description: Deploy into the target directory with a playbook
+        needs: [precheck]
+
+      - name: start-service
+        module: shell
+        description: Start the application (simulated here by a local static server)
+        needs: [deploy]
+        args:
+          # Free the port first so a process left over from the previous run does not hold it
+          cmd: "fuser -k -n tcp {{ health_port }} >/dev/null 2>&1 ; sleep 0.5 ; cd {{ deploy_dir }} && (nohup python3 -m http.server {{ health_port }} >/dev/null 2>&1 &) ; sleep 1.5 ; echo started"
+        ignore_errors: true
+
+      - name: deploy-health
+        module: uri
+        description: Health check after the deploy (the ansible uri module)
+        needs: [start-service]
+        args:
+          url: "http://127.0.0.1:{{ health_port }}/"
+          status_code: 200
+          timeout: 10
+    artifacts:
+      - "deploy/*/DEPLOY.log"
+      - "deploy/*/VERSION"
+
+  # ---------------------------------------------------------------- 3. verify
+  - name: test
+    display: Verify
+    needs: [deployment]
+    parallel: true
+    steps:
+      # The copy module does not create parent dirs, so create one first (the post-release stage reuses it)
+      - name: prepare-reports
+        module: file
+        description: Prepare the reports directory
+        args:
+          path: "{{ workspace }}/reports"
+          state: directory
+
+      - name: smoke
+        module: uri
+        description: Smoke test — the deployed instance answers
+        args:
+          url: "http://127.0.0.1:{{ health_port }}/VERSION"
+          status_code: 200
+          timeout: 10
+        register: smoke_result
+
+      - name: regression
+        module: command
+        description: Regression — run the test suite bundled with the source
+        args:
+          cmd: "python3 -m unittest discover -s tests -v"
+          chdir: "{{ workspace }}/src"
+
+      - name: acceptance
+        module: copy
+        description: Produce the acceptance report
+        needs: [smoke, prepare-reports]
+        args:
+          dest: "{{ workspace }}/reports/ACCEPTANCE.md"
+          content: |
+            # Release acceptance report
+            - component: {{ component | default(app_name, true) }}
+            - version: {{ version }}
+            - target: {{ deploy_dir }}
+            - run_id: {{ run_id }}
+            - smoke: {{ smoke_result.status | default('n/a', true) }}
+            - finished_at: {{ now }}
+    artifacts:
+      - "reports/ACCEPTANCE.md"
+
+  # ---------------------------------------------------------------- 4. release
+  - name: release
+    display: Release
+    needs: [test]
+    steps:
+      - name: tag
+        # A pipe is used, hence shell instead of command (command does no shell parsing)
+        module: shell
+        description: Tag the version (the ansible shell module)
+        args:
+          cmd: "git tag -f v{{ version }} && git tag -l 'v*' | tail -5"
+          chdir: "{{ workspace }}/src"
+        register: tag_out
+
+      - name: release-note
+        module: copy
+        description: Produce the release note
+        needs: [tag]
+        args:
+          dest: "{{ workspace }}/RELEASE_NOTE.md"
+          content: |
+            # Release {{ version }}
+            - app: {{ app_name }}
+            - target: {{ deploy_dir }}
+            - artifact: {{ app_name }}-{{ version }}.tar.gz
+            - run_id: {{ run_id }}
+            - released_at: {{ now }}
+
+      - name: archive
+        module: command
+        description: Archive the release package and the release note
+        needs: [release-note]
+        args:
+          cmd: "tar -czf {{ workspace }}/release-{{ version }}.tar.gz -C {{ workspace }} RELEASE_NOTE.md dist/{{ app_name }}-{{ version }}.tar.gz"
+
+      - name: verify-archive
+        module: stat
+        description: Verify the archive exists
+        needs: [archive]
+        args:
+          path: "{{ workspace }}/release-{{ version }}.tar.gz"
+    artifacts:
+      - "RELEASE_NOTE.md"
+      - "release-*.tar.gz"
+
+  # ---------------------------------------------------------------- 5. post-release
+  - name: post-release
+    display: After release
+    needs: [release]
+    steps:
+      - name: final-health
+        module: uri
+        description: Final check — the live instance answers
+        args:
+          url: "http://127.0.0.1:{{ health_port }}/"
+          status_code: 200
+          timeout: 10
+        register: final_result
+
+      - name: monitor
+        module: shell
+        description: Collect a monitoring snapshot
+        needs: [final-health]
+        args:
+          # Use wc -l instead of grep -c: grep exits 1 with no match, which would fail the whole step
+          cmd: "echo '--- http ---' ; curl -s -o /dev/null -w 'code=%{http_code} time=%{time_total}s\\n' http://127.0.0.1:{{ health_port }}/ ; echo '--- disk ---' ; df -h {{ workspace }} | tail -1 ; echo '--- proc ---' ; pgrep -f 'http.server' | wc -l"
+        register: monitor_out
+        ignore_errors: true
+
+      - name: notify
+        module: copy
+        description: Release succeeded notification (write the notification record)
+        needs: [monitor]
+        args:
+          dest: "{{ workspace }}/reports/POST_RELEASE.md"
+          content: |
+            # Release complete
+            - app: {{ app_name }} {{ version }}
+            - target: {{ deploy_dir }}
+            - run_id: {{ run_id }}
+            - health: {{ final_result.status | default('n/a', true) }}
+            - finished_at: {{ now }}
+    artifacts:
+      - "reports/POST_RELEASE.md"
+
+  # ---------------------------------------------------------------- failure rollback
+  - name: rollback
+    display: Failure rollback
+    steps:
+      - name: mark-rollback
+        module: copy
+        description: Produce the rollback record
+        args:
+          dest: "{{ workspace }}/ROLLBACK.md"
+          content: |
+            # Release failed, rollback triggered
+            - app: {{ app_name }} {{ version }}
+            - target: {{ deploy_dir }}
+            - run_id: {{ run_id }}
+            - workflow: {{ workflow }}
+            - time: {{ now }}
+
+      - name: stop-service
+        module: shell
+        description: Stop the instance this deploy started
+        args:
+          cmd: "fuser -k -n tcp {{ health_port }} >/dev/null 2>&1 ; echo stopped"
+        ignore_errors: true
+
+      - name: alert
+        module: debug
+        description: Print the failure
+        args:
+          msg: "The release failed and was rolled back, run_id={{ run_id }}, check the log"

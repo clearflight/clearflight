@@ -1,0 +1,51 @@
+name: Feature request
+description: A capability the platform should have, or a rule it should enforce.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ClearFlight is deliberately small: one process, one PostgreSQL database, no plugin system
+        beyond writing a module file. A request that fits an existing seam (a module, a policy rule,
+        a workflow field) is far more likely to land than one that adds a new layer.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: |
+        What are you unable to do today? Describe the situation, not the solution — "we cannot tell
+        which release is waiting on a human" is more useful than "add an approval column".
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like to happen
+      description: If you have a shape in mind, say where it would live (workflow field, policy rule, module, API endpoint, page).
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you tried instead
+      description: Workarounds matter — they often show the real requirement.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Which part would change?
+      multiple: true
+      options:
+        - Workflow schema / execution
+        - Release policy (rules)
+        - Components / templates
+        - Release evidence
+        - API
+        - UI
+        - Deployment / operations
+        - Documentation

@@ -1,0 +1,287 @@
+{
+  "name": "springboot-cicd",
+  "display": "Release evidence",
+  "description": "How one CI/CD run is read: what shipped, who signed it off, and whether it was healthy.",
+  "workflow": "springboot-cicd",
+  "sections": [
+    {
+      "key": "release",
+      "label": "Release",
+      "description": "What this run shipped, and who signed it off.",
+      "columns": 2
+    },
+    {
+      "key": "pipeline",
+      "label": "Pipeline",
+      "description": "The run itself.",
+      "columns": 2
+    },
+    {
+      "key": "quality",
+      "label": "Quality",
+      "description": "Copied from the step report the pipeline files; the evidence itself grades nothing.",
+      "columns": 2
+    },
+    {
+      "key": "artifacts",
+      "label": "Artifacts",
+      "description": "Metadata only. The files stay on the run's Artifacts tab.",
+      "columns": 2
+    }
+  ],
+  "fields": [
+    {
+      "key": "app",
+      "label": "Application",
+      "source": "var",
+      "ref": "app_name",
+      "format": "text",
+      "section": "release",
+      "width": "half",
+      "help": "From the workflow's vars, which a run param can override."
+    },
+    {
+      "key": "version",
+      "label": "Version",
+      "source": "report",
+      "ref": "version",
+      "stage": "report",
+      "pick": "value",
+      "format": "code",
+      "section": "release",
+      "width": "half",
+      "emphasis": true,
+      "help": "The version the approval released, as the step report recorded it."
+    },
+    {
+      "key": "ticket",
+      "label": "Change ticket",
+      "source": "input",
+      "ref": "change_ticket",
+      "stage": "approval",
+      "step": "release_approval",
+      "format": "code",
+      "section": "release",
+      "width": "half",
+      "help": "Typed into the approval gate; empty until somebody approves the run."
+    },
+    {
+      "key": "strategy",
+      "label": "Release strategy",
+      "source": "input",
+      "ref": "strategy",
+      "stage": "approval",
+      "step": "release_approval",
+      "format": "text",
+      "section": "release",
+      "width": "half"
+    },
+    {
+      "key": "canary",
+      "label": "Canary",
+      "source": "input",
+      "ref": "canary_percent",
+      "stage": "approval",
+      "step": "release_approval",
+      "format": "number",
+      "fallback": "pending approval",
+      "section": "release",
+      "width": "half",
+      "help": "A custom fallback: a run waiting at the gate says so instead of drawing a dash."
+    },
+    {
+      "key": "go_prod",
+      "label": "Continue to production",
+      "source": "input",
+      "ref": "go_prod",
+      "stage": "approval",
+      "step": "release_approval",
+      "format": "text",
+      "section": "release",
+      "width": "half",
+      "help": "When the approver turns this off, the production steps are skipped and this reads false."
+    },
+    {
+      "key": "status",
+      "label": "Status",
+      "source": "run",
+      "ref": "status",
+      "format": "status",
+      "section": "pipeline",
+      "width": "half"
+    },
+    {
+      "key": "actor",
+      "label": "Started by",
+      "source": "run",
+      "ref": "actor",
+      "format": "text",
+      "section": "pipeline",
+      "width": "half",
+      "help": "A user name, or client:<application> when a machine token started the run."
+    },
+    {
+      "key": "duration",
+      "label": "Duration",
+      "source": "run",
+      "ref": "duration_ms",
+      "format": "duration",
+      "section": "pipeline",
+      "width": "half"
+    },
+    {
+      "key": "finished",
+      "label": "Finished",
+      "source": "run",
+      "ref": "finished_at",
+      "format": "time",
+      "section": "pipeline",
+      "width": "half",
+      "fallback": "not finished"
+    },
+    {
+      "key": "commit",
+      "label": "Commit",
+      "source": "context",
+      "ref": "git_rev",
+      "stage": "checkout",
+      "step": "pin-rev",
+      "format": "code",
+      "section": "pipeline",
+      "width": "full",
+      "help": "Pinned by the checkout stage, so a re-run of a later step still reports the code it built."
+    },
+    {
+      "key": "pipeline_name",
+      "label": "Pipeline",
+      "source": "run",
+      "ref": "workflow",
+      "format": "code",
+      "section": "pipeline",
+      "width": "half"
+    },
+    {
+      "key": "tests",
+      "label": "Unit tests",
+      "source": "report",
+      "ref": "tests",
+      "stage": "report",
+      "pick": "value",
+      "format": "text",
+      "section": "quality",
+      "width": "half"
+    },
+    {
+      "key": "tests_light",
+      "label": "Test light",
+      "source": "report",
+      "ref": "tests",
+      "stage": "report",
+      "pick": "status",
+      "format": "status",
+      "section": "quality",
+      "width": "half",
+      "help": "The producer's verdict, copied. The evidence does not decide colours."
+    },
+    {
+      "key": "health",
+      "label": "Health check",
+      "source": "report",
+      "ref": "health",
+      "stage": "report",
+      "pick": "value",
+      "format": "text",
+      "section": "quality",
+      "width": "half"
+    },
+    {
+      "key": "source_size",
+      "label": "Source size",
+      "source": "report",
+      "ref": "source",
+      "stage": "report",
+      "pick": "value",
+      "format": "text",
+      "section": "quality",
+      "width": "half"
+    },
+    {
+      "key": "image",
+      "label": "Image",
+      "source": "report",
+      "ref": "image",
+      "stage": "report",
+      "pick": "value",
+      "format": "code",
+      "section": "quality",
+      "width": "half"
+    },
+    {
+      "key": "endpoint",
+      "label": "Staging endpoint",
+      "source": "report",
+      "ref": "endpoint",
+      "stage": "report",
+      "pick": "value",
+      "format": "link",
+      "section": "quality",
+      "width": "full"
+    },
+    {
+      "key": "checksums",
+      "label": "Checksums",
+      "source": "artifact",
+      "ref": "dist/SHA256SUMS",
+      "stage": "package-release",
+      "pick": "path",
+      "format": "code",
+      "section": "artifacts",
+      "width": "full",
+      "help": "Matched with the stage prefix stripped: the stored path starts with the stage that collected it."
+    },
+    {
+      "key": "checksums_size",
+      "label": "Checksums size",
+      "source": "artifact",
+      "ref": "dist/SHA256SUMS",
+      "stage": "package-release",
+      "pick": "size",
+      "format": "bytes",
+      "section": "artifacts",
+      "width": "half"
+    },
+    {
+      "key": "dist_count",
+      "label": "Files in dist",
+      "source": "artifact",
+      "ref": "dist/*",
+      "pick": "count",
+      "format": "number",
+      "section": "artifacts",
+      "width": "half"
+    },
+    {
+      "key": "dist_files",
+      "label": "Dist contents",
+      "source": "artifact",
+      "ref": "dist/*",
+      "pick": "all",
+      "format": "text",
+      "section": "artifacts",
+      "width": "full",
+      "help": "One field, a list of files: name and size, then the total."
+    },
+    {
+      "key": "release_note",
+      "label": "Release note",
+      "source": "artifact",
+      "ref": "RELEASE.md",
+      "pick": "path",
+      "format": "code",
+      "fallback": "hide",
+      "section": "artifacts",
+      "width": "full",
+      "help": "Hidden when the run never got as far as writing one, instead of an empty row."
+    }
+  ]
+}

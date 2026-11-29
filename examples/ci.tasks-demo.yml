@@ -1,0 +1,49 @@
+# Multiple modules per step (tasks) example -- one step = an ordered sequence of module actions.
+#
+# Model: workflow -> stage (phases of software delivery) -> step (a complete series of actions) -> tasks (several modules).
+# - trigger / artifacts / register live at step level; a task has no trigger concept, it is part of a step.
+# - A task supports name / module / args / playbook / when / ignore_errors.
+# - The single-module shorthand (module: xxx + args) still works, equivalent to a step with one task.
+#
+# Run it from the Runs page.
+name: tasks-demo
+description: Several modules combined in order inside one step (tasks)
+trigger: auto
+stages:
+  - name: build
+    steps:
+      - name: compile-and-package
+        tasks:
+          - name: clean and create the directory
+            module: shell
+            args: {cmd: "rm -rf dist && mkdir -p dist"}
+          - name: produce the build artifacts
+            module: shell
+            args: {cmd: "echo 'v1.0.0' > dist/VERSION && echo ok > dist/app.txt"}
+          - name: package
+            module: shell
+            args: {cmd: "tar -czf dist/app.tgz -C dist VERSION app.txt"}
+          - name: verify the artifact exists
+            module: stat
+            args: {path: "dist/app.tgz"}
+        artifacts: ["dist/*.tgz", "dist/VERSION"]
+
+  - name: verify
+    needs: [build]
+    steps:
+      - name: conditional-checks
+        tasks:
+          # when not met -> this task is skipped, the rest are unaffected
+          - name: optional check (skipped in this demo)
+            module: shell
+            args: {cmd: "echo SHOULD_NOT_RUN"}
+            when: "false"
+          # failure with ignore_errors -> recorded and the flow continues
+          - name: non-fatal check
+            module: shell
+            args: {cmd: "exit 3"}
+            ignore_errors: true
+          # after the previous task tolerates its failure, this one runs as usual
+          - name: summary
+            module: shell
+            args: {cmd: "echo 'verify done'"}

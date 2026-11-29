@@ -1,0 +1,210 @@
+# ============================================================================
+# ClearFlight system configuration
+#
+# Precedence: environment variables > this file > built-in defaults
+#   - Containers / PaaS override temporarily with variables such as `-e CLEARFLIGHT_BACKEND=local`,
+#     without editing the file baked into the image
+#   - Delete this file = everything falls back to defaults, with exactly the previous behaviour
+#   - A syntax error makes startup fail (never silently ignored, or a change that did nothing
+#     would be even harder to diagnose)
+#
+# This file only covers how the process runs. The following two are **not** here; they live in the
+# UI with versions and audit:
+#   - the release policy template (level / rules)    → page #/control
+#   - the system administrator list                  → the block at the bottom of page #/users
+#
+# Relative paths resolve against the directory holding this file. Restart the service after
+# editing (there is no hot reload).
+#
+# ⚠️ Step child processes (`clearflight-runner`) can read this file. Never put secrets here:
+#    use CLEARFLIGHT_DB_URL for the database connection string and
+#    CLEARFLIGHT_NOTIFY_SMTP_PASSWORD for the SMTP password.
+#    If one does end up here, startup tries to tighten the file to 0600 (when the service process
+#    owns it); on failure the reason is reported in the startup log and in
+#    /system/info's settings.config_warnings.
+# ============================================================================
+
+version: 1
+
+# ---------------------------------------------------------------- Directories and data
+paths:
+  # Database, run records, workspaces, artifacts and logs all live here
+  data_dir: ./var
+
+  # Workflow scan directory for the default application. Other applications always use
+  # <data_dir>/apps/<id>/workflows. `examples/` is reference material: copy a file from there
+  # into this directory (or point the application at a git repository) to use it.
+  workflow_dirs:
+    - ./var/workflows
+
+  # Custom modules (*.py / *.sh); the built-in executor can run them too
+  module_dirs:
+    - ./modules
+
+  # Extra allow-listed root directories for file reads and writes. When empty, only data_dir,
+  # the three directories above and the project root are allowed
+  trusted_roots: []
+
+# ---------------------------------------------------------------- Custom modules
+modules:
+  python_script:
+    # Git hosts that clearflight_python_script may clone from and execute (comma or space separated).
+    # Subdomain wildcards like *.corp.com work; * means unlimited (not recommended).
+    # ⚠️ Empty = none allowed. This module clones third-party code and runs it, so it is unusable by
+    #    default: you must state which git hosts you trust.
+    # `file` is enabled because the test suite clones local repositories (file://) to avoid
+    # the network. In production drop `file` and name concrete git hosts (e.g. git.example.com).
+    allowed_hosts: "file"   # e.g. git.example.com, *.corp.com
+
+# ---------------------------------------------------------------- Execution
+execution:
+  # auto: use ansible-runner when available, otherwise fall back to the built-in executor
+  # ansible: force ansible; local: force the built-in executor
+  backend: auto
+
+  # Maximum concurrently active runs; the rest queue
+  max_active_runs: 8
+
+  # Maximum steps executed in parallel within one stage
+  max_parallel_steps: 4
+
+  # Whether stages run in parallel when `parallel` is not written.
+  # Set false to return existing workflows to "serial in declaration order, an upstream failure
+  # takes the rest down with it"
+  stage_parallel_default: true
+
+  # Queue limit; once full, new runs are rejected outright
+  queue_max: 64
+
+  # Default timeout per step (seconds); a workflow may override it
+  step_timeout: 600
+
+  # How long a manual gate (trigger=manual) waits (seconds). 0 = wait forever, until someone
+  # submits or cancels
+  manual_gate_timeout: 0
+
+  # Per-step output truncation threshold (bytes), 1 MiB
+  max_output_bytes: 1048576
+
+  # Timeout for a single clone/fetch when pulling a workflow from git (seconds)
+  workflow_sync_timeout: 300
+
+  # Scheduled-task scheduler: when off, due tasks do not fire ("run now" still works).
+  # In a multi-replica deployment only one process should have it enabled.
+  scheduler_enabled: true
+  # Check interval (seconds): triggers may be up to this late
+  scheduler_interval: 20
+
+  # Privilege drop: step child processes do not run as root (only takes effect when started as root)
+  demote: true
+  run_user: clearflight-runner
+  run_group: ""
+  # Write a NOPASSWD sudoers entry for the demoted user. Off by default — allowing sudo gives up
+  # the point of dropping privileges
+  run_sudo: false
+
+# ---------------------------------------------------------------- Server
+server:
+  # Listen address. In a container this is usually 0.0.0.0
+  host: 127.0.0.1
+  port: 8899
+
+  # Operator token. When set, the API requires Authorization: Bearer <token>, and that identity
+  # spans every application. It is a plaintext secret: inject it via CLEARFLIGHT_AUTH_TOKEN and
+  # chmod 600 this file
+  auth_token: ""
+
+  # Master key for credential encryption at rest (a Fernet key or any passphrase, which is
+  # derived through PBKDF2). ⚠️ Once credentials are stored, changing it makes every existing
+  # credential undecryptable; carry it along when moving machines. Empty generates
+  # data_dir/secret.key
+  secret_key: ""
+
+# ---------------------------------------------------------------- Logging and retention
+logging:
+  # Empty = <data_dir>/logs
+  log_dir: ""
+
+  # Service log rotation
+  rotate_bytes: 10485760      # 10 MiB
+  rotate_count: 5
+
+  # Per-run log rotation
+  run_rotate_bytes: 10485760
+  run_rotate_count: 5
+
+  # Run retention: cleaned up when either the day count or the record count is exceeded
+  retention_days: 14
+  retention_max_runs: 200
+
+  # Background automatic cleanup
+  cleanup_enabled: true
+  cleanup_interval_hours: 24
+
+# ---------------------------------------------------------------- Database
+database:
+  # PostgreSQL connection string. Empty falls back to CLEARFLIGHT_DB_URL, then to
+  # postgresql://127.0.0.1:5432/clearflight
+  # Keep any string containing a password in CLEARFLIGHT_DB_URL only (/etc/clearflight/env, 0600),
+  # never below:
+  #   url: postgresql://clearflight:secret@127.0.0.1:5432/clearflight
+  # Connection pool size per process (each instance has its own in a multi-instance setup)
+  pool_size: 8
+  # Connection timeout (seconds)
+  connect_timeout: 10
+
+# ---------------------------------------------------------------- Notifications
+# Global fallback channel, effective for every workflow; a workflow's own notify: is merged with it
+notify:
+  # failure (only on failure) / always (send on success too) / never
+  # The key is not called `on`: YAML parses a bare `on:` as boolean true and the loader rejects it
+  when: failure
+
+  # Webhook URL for WeCom / DingTalk / Slack
+  webhook: ""
+
+  smtp:
+    host: ""
+    port: 587
+    user: ""
+    password: ""          # inject via CLEARFLIGHT_NOTIFY_SMTP_PASSWORD only; never fill this in
+    from: ""
+    tls: true
+    timeout: 10
+
+  email_to: ""            # separate multiple recipients with commas
+  subject_prefix: "[clearflight]"
+
+# ---------------------------------------------------------------- Security and governance
+security:
+  # Reverse proxy: when enabled, rate limiting and audit take the first hop of X-Forwarded-For.
+  # ⚠️ Do not enable without a trusted proxy — anyone can forge this header and bypass login
+  #    rate limiting
+  trust_proxy: false
+
+  # Master switch for the release policy. The template's default level is off, so leaving this true
+  # blocks nothing; setting false is the emergency exit (e.g. a bad rule blocking every release)
+  policy_enforce: true
+
+  # Which pages may embed this service in an iframe (CSP frame-ancestors). Same origin only by
+  # default, so third-party sites cannot clickjack the console.
+  # If a hosting platform's preview panel embeds it in an iframe and strips X-Frame-Options, widen
+  # it to the platform domain:
+  #   frame_ancestors: "'self' https://panel.example.com"
+  # ⚠️ Never write `*` (nor a whole scheme such as https:): that means "any site may embed" and
+  #    completely cancels the 'self' in front of it; the code drops wildcards and logs a warning.
+  frame_ancestors: "'self'"
+
+  # Cross-origin allow-list (comma separated). Empty = same origin only: the console and the API are
+  # served by one process, so a normal deployment needs no CORS. Only when an external dashboard
+  # really must call the API, name the exact origin:
+  #   cors_origins: "https://panel.example.com"
+  # `*` is read as "allow any origin", and credentialed cross-origin requests then get no
+  # credential headers.
+  cors_origins: ""
+
+  # CSRF double submit: login issues clearflight_csrf (not HttpOnly) and write requests echo it in
+  # X-ClearFlight-CSRF. The switch below is compatibility for clients from 2.3 and earlier, which
+  # only send the constant 1. Once every client echoes the cookie value, set it false and the
+  # constant stops working.
+  csrf_legacy_constant: true

@@ -1,0 +1,143 @@
+# CI for ClearFlight.
+#
+# Two jobs, both against a real PostgreSQL service container (the only store
+# since 2.15 -- there is no SQLite fallback to lean on):
+#
+#   backend  flake8 + the service-layer test suite (~1,550 cases), on 3.10 and 3.11
+#   browser  the Playwright/Chromium UI suites, which are happier on their own
+#            runner (see docs/TESTING.md "How to run")
+#
+# The test harness (tests/_harness.py) picks up CLEARFLIGHT_TEST_DB_URL as its
+# shared database, and tests/_pg.py creates throwaway per-case databases via
+# CLEARFLIGHT_TEST_ADMIN_URL. The service-container role is a superuser, so
+# CREATEDB is available.
+#
+# Python 3.10 is in the matrix on purpose: the README promises 3.10+, and the
+# only way to keep that promise honest is to run the suite there. That job
+# installs from requirements.txt rather than requirements.lock, because the lock
+# pins ansible-core 2.19 (3.11+); on 3.10 pip resolves an older ansible-core, and
+# the ansible-backed cases are expected to hold on it as well.
+
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11"]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: clearflight
+          POSTGRES_PASSWORD: clearflight
+          POSTGRES_DB: clearflight
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clearflight"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CLEARFLIGHT_TEST_ADMIN_URL: postgresql://clearflight:clearflight@localhost:5432/postgres
+      CLEARFLIGHT_TEST_DB_URL: postgresql://clearflight:clearflight@localhost:5432/clearflight
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ "${{ matrix.python-version }}" = "3.10" ]; then
+            pip install -r requirements.txt -r requirements-dev.txt
+          else
+            pip install -r requirements.lock -r requirements-dev.txt
+          fi
+      - name: Lint (flake8)
+        # The whole tree, not just the package: the custom Ansible modules and
+        # the tests are code a contributor has to read too.
+        run: python -m flake8 clearflight modules tests
+      - name: Service-layer tests
+        # sudo: the clearflight_python_script sandbox isolates the network with
+        # `unshare -n`, which needs CAP_SYS_ADMIN -- on a hosted runner only
+        # root has it (unprivileged user namespaces are restricted there). As
+        # root the privilege-drop cases run too, instead of skipping.
+        run: >-
+          sudo -E env "PATH=$PATH" python -m pytest tests -q
+          --ignore=tests/test_ui_smoke.py
+          --ignore=tests/test_uiux_250.py
+          --ignore=tests/test_uiux_251.py
+          --ignore=tests/test_uiux_252.py
+          --ignore=tests/test_uiux_253.py
+          --ignore=tests/test_uiux_254.py
+          --ignore=tests/test_uiux_255.py
+          --ignore=tests/test_uiux_256.py
+          --ignore=tests/test_uiux_257.py
+          --ignore=tests/test_ui_component_templates.py
+          --ignore=tests/test_ui_component_labels.py
+          --ignore=tests/test_ui_component_list.py
+          --ignore=tests/test_ui_release_labels.py
+          --ignore=tests/test_ui_ledger.py
+          --ignore=tests/test_ui_workflow_source.py
+
+  browser:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: clearflight
+          POSTGRES_PASSWORD: clearflight
+          POSTGRES_DB: clearflight
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clearflight"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CLEARFLIGHT_TEST_ADMIN_URL: postgresql://clearflight:clearflight@localhost:5432/postgres
+      CLEARFLIGHT_TEST_DB_URL: postgresql://clearflight:clearflight@localhost:5432/clearflight
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock -r requirements-dev.txt
+          python -m playwright install chromium --with-deps
+      - name: Browser tests
+        run: >-
+          python -m pytest -q
+          tests/test_ui_smoke.py
+          tests/test_uiux_250.py
+          tests/test_uiux_251.py
+          tests/test_uiux_252.py
+          tests/test_uiux_253.py
+          tests/test_uiux_254.py
+          tests/test_uiux_255.py
+          tests/test_uiux_256.py
+          tests/test_uiux_257.py
+          tests/test_ui_component_templates.py
+          tests/test_ui_component_labels.py
+          tests/test_ui_component_list.py
+          tests/test_ui_release_labels.py
+          tests/test_ui_ledger.py
+          tests/test_ui_workflow_source.py

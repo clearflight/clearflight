@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClearFlight · YAML CI/CD pipelines</title>
+  <meta name="description" content="A YAML CI/CD workflow service whose unit of execution is an Ansible module execution">
+  <meta name="theme-color" content="#159e91">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23159e91'/><text x='16' y='22' font-size='15' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'>CF</text></svg>">
+  <link rel="stylesheet" href="./css/tokens.css">
+  <link rel="stylesheet" href="./css/base.css">
+  <link rel="stylesheet" href="./css/components.css">
+  <script>
+    // Settle the theme and interface language before first paint, to avoid a white flash and a lang mismatch
+    // (screen readers pick pronunciation from lang).
+    try {
+      var prefs = JSON.parse(localStorage.getItem('clearflight.ui.prefs') || '{}');
+      var theme = prefs.theme;
+      if (!theme) theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = theme;
+
+      var loc = prefs.locale;
+      if (!loc) {
+        var nav = String(navigator.language || '').toLowerCase();
+        loc = /^zh-(tw|hk|mo|hant)/.test(nav) ? 'zh-TW' : (nav.indexOf('zh') === 0 ? 'zh-CN' : 'en');
+      }
+      document.documentElement.lang = loc;
+    } catch (e) { /* ignore */ }
+  </script>
+  <style>
+    /* The fallback notice carries its own styles: the external css may have failed to load as well, so it cannot rely on it */
+    .boot-error {
+      max-width: 520px; margin: 56px auto; padding: 24px;
+      font: 15px/1.6 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #1f2937; background: #fff; border: 1px solid #e5e7eb; border-radius: 12px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, .06);
+    }
+    .boot-error h1 { margin: 0 0 8px; font-size: 18px; }
+    .boot-error button {
+      margin-top: 16px; padding: 8px 16px; font-size: 14px; cursor: pointer;
+      color: #fff; background: #159e91; border: 0; border-radius: 8px;
+    }
+    .boot-error__detail { margin: 8px 0 0; font-size: 13px; color: #6b7280; word-break: break-all; white-space: pre-wrap; }
+    .boot-error__hint { margin: 12px 0 0; font-size: 12.5px; color: #9ca3af; }
+    /* <noscript> cannot run script, so both languages are in the DOM and CSS picks one by <html lang> */
+    html[lang^="zh"] .boot-noscript[lang="en"],
+    html:not([lang^="zh"]) .boot-noscript[lang="zh-CN"] { display: none; }
+  </style>
+</head>
+<body>
+  <noscript>
+    <span class="boot-noscript" lang="en">This application requires JavaScript.</span>
+    <span class="boot-noscript" lang="zh-CN">本应用需要启用 JavaScript。</span>
+  </noscript>
+  <script>
+    // The front end is a pile of zero-build ES modules: the app.js entry pulls in 20 more modules.
+    // If any of them fails (weak network, gateway 525, connection refused) the whole module graph
+    // cannot load — the page goes blank and on a phone you cannot even see why.
+    //
+    // This block does three things:
+    //   1. retry automatically on failure (with a growing delay); most flakiness clears after one or two tries
+    //   2. probe /api/v1/ping before retrying, to tell "your network is down" from "the server or gateway is at fault"
+    //   3. on final failure, lay out the diagnostics (URL, online state, probe result) so a screenshot is enough to report it
+    (function () {
+      // Everything below runs before any i18n module exists (it *is* the fallback for those modules
+      // failing to load), so the copy is a small two-language table keyed off <html lang>, which the
+      // pre-paint script above already settled. All other UI text goes through t().
+      var isZh = String(document.documentElement.lang || '').toLowerCase().indexOf('zh') === 0;
+      var T = isZh ? {
+        offline: '设备离线（navigator.onLine = false）',
+        probeHttp: '服务端可达，但健康检查返回 HTTP ',
+        unreachable: '请求没有到达服务端（网络中断、被拦截，或服务未启动）',
+        loadFailed: '页面没能加载',
+        attempts: function (n) { return '前端脚本连续 ' + n + ' 次加载失败。'; },
+        reason: '原因：',
+        script: '脚本：',
+        address: '地址：',
+        browser: '浏览器：',
+        tryAgain: '再试一次',
+        forceReload: '强制刷新（绕缓存）',
+        reloading: '正在重新加载…',
+        retryOf: function (n, max) { return '第 ' + n + ' 次自动重试（共 ' + max + ' 次）'; },
+        scriptFailed: '脚本加载失败：',
+        slowTitle: '页面加载较慢',
+        slowReason: '脚本仍在下载，或已被浏览器丢弃。',
+        retry: '重试',
+      } : {
+        offline: 'The device is offline (navigator.onLine = false)',
+        probeHttp: 'The server is reachable, but its health check returned HTTP ',
+        unreachable: 'The request never reached the server (network down, blocked, or the service is not running)',
+        loadFailed: 'The page could not load',
+        attempts: function (n) { return 'The front-end script failed to load ' + n + ' times in a row.'; },
+        reason: 'Reason: ',
+        script: 'Script: ',
+        address: 'Address: ',
+        browser: 'Browser: ',
+        tryAgain: 'Try again',
+        forceReload: 'Force reload (bypass cache)',
+        reloading: 'Reloading…',
+        retryOf: function (n, max) { return 'Automatic retry ' + n + ' of ' + max; },
+        scriptFailed: 'Script failed to load: ',
+        slowTitle: 'The page is taking a while',
+        slowReason: 'The script is still downloading, or the browser dropped it.',
+        retry: 'Retry',
+      };
+
+      var MAX_RETRY = 3;
+      var box = null;
+      var booted = false;
+
+      function mounted() { return !!document.querySelector('.app'); }
+
+      function remove() {
+        if (box && box.parentNode) box.parentNode.removeChild(box);
+        box = null;
+      }
+
+      function el(tag, cls, text) {
+        var n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text != null) n.textContent = text;   // always textContent, never HTML
+        return n;
+      }
+
+      function render(title, lines, actions) {
+        remove();
+        box = el('div', 'boot-error');
+        box.appendChild(el('h1', '', title));
+        (lines || []).forEach(function (line) {
+          if (line) box.appendChild(el('p', '', line));
+        });
+        if (actions && actions.length) {
+          var row = el('div');
+          row.style.marginTop = '16px';
+          actions.forEach(function (a) {
+            var b = el('button', '', a.label);
+            b.type = 'button';
+            b.style.marginRight = '8px';
+            if (a.secondary) {
+              b.style.background = '#e5e7eb';
+              b.style.color = '#374151';
+            }
+            b.onclick = a.onClick;
+            row.appendChild(b);
+          });
+          box.appendChild(row);
+        }
+        document.body.appendChild(box);
+      }
+
+      function probe(cb) {
+        if (navigator.onLine === false) {
+          cb(T.offline);
+          return;
+        }
+        var url = './api/v1/ping?_t=' + Date.now();
+        var ctl = window.AbortController ? new AbortController() : null;
+        var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 5000);
+        fetch(url, { cache: 'no-store', signal: ctl ? ctl.signal : undefined })
+          .then(function (r) {
+            clearTimeout(timer);
+            cb(r.ok ? '' : T.probeHttp + r.status);
+          })
+          .catch(function () {
+            clearTimeout(timer);
+            cb(T.unreachable);
+          });
+      }
+
+      function giveUp(why) {
+        probe(function (net) {
+          var ua = navigator.userAgent || '';
+          render(T.loadFailed, [
+            T.attempts(readRetry() + 1),
+            '',
+            T.reason + (net || why || 'unknown'),
+            net && why ? T.script + why : '',
+            T.address + location.href,
+            T.browser + ua.slice(0, 120),
+          ].filter(Boolean), [
+            {
+              label: T.tryAgain,
+              onClick: function () { clearRetry(); location.replace(location.pathname + location.search + location.hash); },
+            },
+            {
+              label: T.forceReload,
+              secondary: true,
+              onClick: function () {
+                location.replace(location.pathname + '?_cb=' + Date.now() + location.hash);
+              },
+            },
+          ]);
+          // The notice is already on screen, so do not also pop up "loading timed out"
+          booted = true;
+        });
+      }
+
+      // ---- Automatic retry
+      //
+      // Re-inserting a <script> is not an option: an ES module failure is remembered by the module map,
+      // the same specifier **is never requested again** in this page's lifetime, and re-inserting fails
+      // however many times you try. So the only way is a full page reload — a new page gets a fresh module map.
+      //
+      // The reload must be an ordinary navigation to the same URL, never location.reload():
+      // reload revalidates every subresource (14 × 304 still crosses the gateway), whereas navigating to
+      // the same URL lets subresources hit the cache per Cache-Control, **0 requests**.
+      // The __r= parameter only stops the browser from treating the navigation as "same URL, do nothing";
+      // it is not called cb / _cb so the server does not swap resource URLs for the cache-busting variants.
+      var RETRY_KEY = 'clearflight.boot.retry';
+
+      function readRetry() {
+        try {
+          var raw = JSON.parse(sessionStorage.getItem(RETRY_KEY) || '{}');
+          if (!raw.t || Date.now() - raw.t > 60000) return 0;  // a record older than a minute does not count
+          return raw.n || 0;
+        } catch (e) { return 0; }
+      }
+
+      function writeRetry(n) {
+        try { sessionStorage.setItem(RETRY_KEY, JSON.stringify({ n: n, t: Date.now() })); } catch (e) {}
+      }
+
+      function clearRetry() {
+        try { sessionStorage.removeItem(RETRY_KEY); } catch (e) {}
+      }
+
+      function retry(why) {
+        if (mounted()) { clearRetry(); remove(); return; }
+        var n = readRetry();
+        if (n >= MAX_RETRY) { giveUp(why); return; }
+        writeRetry(n + 1);
+        render(T.reloading, [T.retryOf(n + 1, MAX_RETRY), '', why || ''], []);
+        setTimeout(function () {
+          var u = new URL(location.href);
+          u.searchParams.set('__r', String(Date.now()));
+          location.replace(u.pathname + u.search + u.hash);
+        }, 900);
+      }
+
+      window.addEventListener('error', function (e) {
+        var t = e && e.target;
+        // isConnected: an old node replaced by load() may still emit one more error, and without this guard
+        // a single failure would trigger two rounds of retries
+        if (t && t.tagName === 'SCRIPT' && t.id === 'clearflight-boot' && t.isConnected) {
+          retry(T.scriptFailed + (t.src || '(inline)'));
+        }
+      }, true);
+
+      window.addEventListener('DOMContentLoaded', function () {
+        // Once mounted, clear the retry counter and take down any notice that may already be showing
+        // (on a weak network the page may finish loading after the notice appeared)
+        var watch = setInterval(function () {
+          if (mounted()) { clearRetry(); remove(); clearInterval(watch); }
+        }, 1000);
+        setTimeout(function () { clearInterval(watch); }, 60000);
+
+        // Eight seconds without mounting: either a weak network is downloading slowly, or it already failed
+        // silently. Only show a notice here, never retry, so a slow download is not interrupted.
+        setTimeout(function () {
+          if (booted || mounted()) return;
+          booted = true;
+          probe(function (net) {
+            render(T.slowTitle, [
+              net ? T.reason + net : T.slowReason,
+              T.address + location.href,
+            ], [
+              {
+                label: T.retry,
+                onClick: function () {
+                  clearRetry();
+                  location.replace(location.pathname + location.search + location.hash);
+                },
+              },
+              {
+                label: T.forceReload,
+                secondary: true,
+                onClick: function () {
+                  location.replace(location.pathname + '?_cb=' + Date.now() + location.hash);
+                },
+              },
+            ]);
+          });
+        }, 8000);
+      });
+    })();
+  </script>
+  <script type="module" id="clearflight-boot" src="./js/app.js"></script>
+</body>
+</html>

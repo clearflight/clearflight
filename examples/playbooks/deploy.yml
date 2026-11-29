@@ -1,0 +1,39 @@
+# A plain ansible playbook, referenced by the deploy stage through `playbook:`.
+# The workflow's variables (workspace / version / app_name and so on) are injected as extra vars,
+# so variables like {{ workspace }} are usable inside the playbook.
+- name: Deploy sample-app locally
+  hosts: localhost
+  gather_facts: false
+  vars:
+    target: "{{ workspace }}/deploy"
+    # The version prefers ver.next_version from clearflight_version_bump and falls back to the
+    # workflow's version variable when that step did not run.
+    app_version: "{{ ver.next_version | default(version, true) }}"
+  tasks:
+    - name: Create the deployment directory
+      ansible.builtin.file:
+        path: "{{ target }}"
+        state: directory
+
+    - name: Write the version
+      ansible.builtin.copy:
+        dest: "{{ target }}/VERSION"
+        content: "{{ app_version }}\n"
+
+    - name: Copy the build artifacts
+      ansible.builtin.command: "cp -r {{ workspace }}/dist/. {{ target }}/"
+      args:
+        creates: "{{ target }}/BUILD_INFO.json"
+
+    - name: Write the deployment record
+      ansible.builtin.copy:
+        dest: "{{ target }}/DEPLOY.log"
+        content: |
+          app={{ app_name }}
+          version={{ app_version }}
+          run_id={{ run_id }}
+          deployed_at={{ now }}
+
+    - name: Print the deployment result
+      ansible.builtin.debug:
+        msg: "deployed {{ app_name }} {{ app_version }} -> {{ target }}"

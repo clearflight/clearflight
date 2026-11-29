@@ -1,0 +1,185 @@
+# One workflow = one YAML file
+# Each stage is made of steps; each step is one Ansible module execution
+name: sample-app-ci
+trigger: auto
+description: Example pipeline build → test/scan → package → deploy (notify on failure)
+version: "1"
+
+vars:
+  app_name: sample-app
+  version: "1.0.0"
+  repo_url: "https://github.com/your-org/your-repo.git"
+  # Reference only: this workflow demonstrates the shape of a pipeline, not a runnable
+  # default. Point repo_url at your own repository and adjust the steps below to match it;
+  # `src_dir` is where the checkout lands, change it when the code sits in a subdirectory.
+  src_dir: "{{ workspace }}/src"
+  health_port: 8123
+
+env:
+  CI: "true"
+  PYTHONUNBUFFERED: "1"
+
+# Runs after any stage fails (for alerting/rollback)
+on_failure: [notify]
+
+stages:
+  # ---------------------------------------------------------------- build
+  - name: build
+    display: Build
+    steps:
+      - name: checkout
+        module: git
+        description: Clone the source (the ansible git module)
+        args:
+          repo: "{{ repo_url }}"
+          dest: "{{ src_dir }}"
+        register: git_info
+        retries: 1
+        timeout: 120
+
+      - name: prepare-dist
+        module: file
+        description: Prepare the artifact directory (created after checkout has the source)
+        needs: [checkout]
+        args:
+          path: "{{ workspace }}/dist"
+          state: directory
+
+      - name: run-build
+        module: command
+        description: Run the build script (the ansible command module)
+        needs: [prepare-dist]
+        args:
+          cmd: "python3 scripts/build.py --version {{ version }} --out {{ workspace }}/dist"
+          chdir: "{{ src_dir }}"
+        register: build_out
+
+      - name: write-build-meta
+        module: copy
+        description: Write the build metadata (the ansible copy module)
+        needs: [run-build]
+        args:
+          dest: "{{ workspace }}/dist/BUILD_META.txt"
+          content: |
+            app={{ app_name }}
+            version={{ version }}
+            run_id={{ run_id }}
+            git={{ git_info.after }}
+    # Artifacts are declared as globs (relative to the workspace); recursive directories are supported
+    artifacts:
+      - "dist/**/*.py"           # code files produced by the build (can be previewed in the UI)
+      - "dist/BUILD_INFO.json"
+      - "dist/BUILD_META.txt"
+      - "dist/VERSION"
+      # To archive the sources too, add: "src/**/*.py"
+
+  # ---------------------------------------------------------------- test
+  - name: test
+    display: Test
+    needs: [build]
+    parallel: true
+    steps:
+      - name: unit-test
+        module: command
+        description: Unit tests
+        args:
+          cmd: "python3 -m unittest discover -s tests -v"
+          chdir: "{{ src_dir }}"
+        register: unit_result
+
+      - name: import-check
+        module: shell
+        description: Smoke test — the package imports
+        args:
+          cmd: "cd {{ src_dir }} && PYTHONPATH=src python3 -c \"import calc; print('calc ok', calc.VERSION)\""
+
+  # ---------------------------------------------------------------- code scan
+  - name: scan
+    display: Code scan
+    needs: [build]
+    parallel: true
+    steps:
+      - name: code-scan
+        module: command
+        description: Static scan with a report as output
+        args:
+          cmd: "python3 scripts/scan.py . --out {{ workspace }}/reports/scan.json"
+          chdir: "{{ src_dir }}"
+        artifacts:
+          - "reports/scan.json"
+
+      - name: count-source
+        module: stat
+        description: Inspect the source directory
+        args:
+          path: "{{ src_dir }}/src/calc.py"
+        register: src_stat
+
+  # ---------------------------------------------------------------- package
+  - name: package
+    display: Package
+    needs: [test, scan]
+    steps:
+      - name: tar-archive
+        module: command
+        description: Roll the tar.gz release package
+        args:
+          cmd: "tar -czf {{ workspace }}/dist/{{ app_name }}-{{ version }}.tar.gz -C {{ workspace }}/dist sample-app-{{ version }} VERSION BUILD_INFO.json"
+
+      - name: verify-archive
+        module: stat
+        description: Verify the artifact exists
+        needs: [tar-archive]
+        args:
+          path: "{{ workspace }}/dist/{{ app_name }}-{{ version }}.tar.gz"
+    artifacts:
+      - "dist/*.tar.gz"
+
+  # ---------------------------------------------------------------- deploy
+  - name: deploy
+    display: Deploy
+    needs: [package]
+    steps:
+      # A step can also reference an ansible playbook yaml directly
+      - name: publish
+        playbook: playbooks/deploy.yml
+        description: Deploy with a playbook
+
+      - name: start-static-server
+        module: shell
+        description: Start a local static server (standing in for the deployed application)
+        needs: [publish]
+        args:
+          # Free the port first so a process left over from the previous run does not hold it
+          cmd: "fuser -k -n tcp {{ health_port }} >/dev/null 2>&1 ; sleep 0.5 ; cd {{ workspace }}/deploy && (nohup python3 -m http.server {{ health_port }} >/dev/null 2>&1 &) ; sleep 1.5 ; echo started"
+        ignore_errors: true
+
+      - name: health-check
+        module: uri
+        description: Health check (the ansible uri module)
+        needs: [start-static-server]
+        args:
+          url: "http://127.0.0.1:{{ health_port }}/"
+          status_code: 200
+          timeout: 10
+
+  # ---------------------------------------------------------------- failure alert
+  - name: notify
+    display: Failure alert
+    steps:
+      - name: report-failure
+        module: debug
+        description: Print the failure
+        args:
+          msg: "The pipeline failed, run_id={{ run_id }}, check the log"
+
+      - name: write-failure-note
+        module: copy
+        description: Produce the failure record file
+        args:
+          dest: "{{ workspace }}/FAILURE.md"
+          content: |
+            # Pipeline failed
+            - workflow: {{ workflow }}
+            - run_id: {{ run_id }}
+            - time: {{ now }}

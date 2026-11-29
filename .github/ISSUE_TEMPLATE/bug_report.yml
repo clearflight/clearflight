@@ -1,0 +1,85 @@
+name: Bug report
+description: Something behaved differently from what the documentation says it does.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: a run that fails because of *your* workflow or module is usually not a
+        platform bug — the step's log says which line refused and why. If a secret may have leaked,
+        do not open an issue: follow **SECURITY.md** in the repository root instead.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The `version` field of `GET /api/v1/ping`, or the output of `git rev-parse --short HEAD`.
+      placeholder: "1.0.0-beta"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deploy
+    attributes:
+      label: How is it deployed?
+      options:
+        - start.sh / python -m clearflight (single host)
+        - deploy/install.sh + systemd
+        - Several instances behind a proxy
+        - Something else (explain below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Execution backend in use
+      description: Shown on the Ops page, "Execution backend" card.
+      options:
+        - ansible
+        - local (built-in executor)
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The observed behaviour, and what the documentation or UI led you to expect instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      description: |
+        The smallest sequence that shows it. If a workflow is involved, paste it — a run's
+        `workflow.yml` snapshot is the exact file that ran, which is better than the current one.
+      placeholder: |
+        1. Create a component with ...
+        2. Release version 1.2.3 to ...
+        3. The run ends as "failed" with ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: |
+        The step log, `var/logs/*.log`, or the browser console. **Remove credentials, tokens and
+        hostnames before pasting.**
+      render: text
+    validations:
+      required: false
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, PostgreSQL version, browser (for UI issues).
+      placeholder: "Ubuntu 24.04, Python 3.11.9, PostgreSQL 16.2, Chrome 141"
+    validations:
+      required: false

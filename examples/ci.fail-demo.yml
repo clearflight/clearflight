@@ -1,0 +1,74 @@
+# Demonstrates failure handling: unit-test fails on purpose -> downstream stages cascade to skipped -> on_failure fires
+name: sample-app-fail-demo
+trigger: auto
+description: Failure / retry / ignore_errors / cascading skips / on_failure alerting
+version: "1"
+
+vars:
+  app_name: sample-app
+  version: "1.0.0"
+
+on_failure: [notify]
+
+stages:
+  - name: build
+    display: Build
+    steps:
+      - name: prepare
+        module: file
+        args:
+          path: "{{ workspace }}/dist"
+          state: directory
+
+      - name: flaky-step
+        module: shell
+        description: Relies on a marker file under /tmp, so it fails and retries the first time
+        args:
+          cmd: "test -f /tmp/clearflight-flaky-ok || (echo 'flaky failed' && exit 1)"
+        retries: 1
+        retry_delay: 1
+        ignore_errors: true
+
+  - name: test
+    display: Test
+    needs: [build]
+    steps:
+      - name: failing-test
+        module: command
+        description: A deliberately failing case
+        args:
+          cmd: "python3 -c \"import sys; print('assertion failed'); sys.exit(1)\""
+
+      - name: never-run
+        module: debug
+        description: Declares a dependency, so it does not run after the previous step fails (marked skipped)
+        needs: [failing-test]
+        args:
+          msg: "will not run"
+
+  - name: deploy
+    display: Deploy
+    needs: [test]
+    steps:
+      - name: deploy
+        module: debug
+        args:
+          msg: "will not run (the upstream stage failed, so this is skipped in cascade)"
+
+  - name: notify
+    display: Failure alert
+    steps:
+      - name: alert
+        module: debug
+        description: Only runs when a failure occurred
+        args:
+          msg: "[ALERT] workflow {{ workflow }} run {{ run_id }} failed, please look into it"
+
+      - name: write-alert
+        module: copy
+        args:
+          dest: "{{ workspace }}/ALERT.md"
+          content: |
+            # Alert
+            workflow: {{ workflow }}
+            run_id: {{ run_id }}

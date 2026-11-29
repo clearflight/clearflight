@@ -1,0 +1,65 @@
+# SonarQube quality gate example (custom module clearflight_sonar_scan)
+#
+# Run it from the Runs page (backend follows CLEARFLIGHT_BACKEND / config.yaml).
+#
+# Prerequisite: sonar-scanner installed and SonarQube / SonarCloud reachable from this machine.
+# Secrets such as the token come from credential injection ({{ sonar_token }}); never hardcode them in the file.
+#
+# What to look at:
+#   1. clearflight_sonar_scan is a generic CI/CD building-block module; call it with module: clearflight_sonar_scan
+#   2. With the default wait=true it polls the quality gate; a status hitting fail_on fails the step and blocks the stage
+#   3. The report URL is a "value artifact": once registered, downstream steps use {{ sonar.report_url }}
+#   4. The gate status is referenceable downstream too: {{ sonar.quality_gate_status }}
+name: sonar-quality-gate
+trigger: auto
+description: Run a SonarQube scan and wait for the quality gate, then hand the report URL to the notification step
+version: "1"
+
+vars:
+  sonar_host: https://sonarqube.example.com
+  sonar_token: "{{ sonar_token }}"   # injected from a credential, substituted at runtime
+  product: my-service
+
+stages:
+  - name: build
+    display: Build
+    steps:
+      - name: compile
+        module: shell
+        args:
+          cmd: echo "prepare the artifacts with mvn / gradle / make or similar"
+
+  - name: quality-gate
+    display: Quality gate
+    steps:
+      - name: sonar
+        module: clearflight_sonar_scan
+        description: Scan the code and wait for the quality gate result
+        args:
+          host_url: "{{ sonar_host }}"
+          token: "{{ sonar_token }}"
+          project_key: "{{ product }}"
+          branch: "{{ git_branch | default('main') }}"
+          properties:
+            sonar.sources: src
+            sonar.tests: tests
+            sonar.python.version: "3.11"
+          fail_on: ERROR          # block only on ERROR; use WARN to block WARN as well
+          poll_timeout: 600
+        register: sonar
+        retries: 2
+        retry_delay: 10
+
+      - name: report
+        module: debug
+        description: Downstream references to the value-type artifact — the report URL and the gate status
+        needs: [sonar]
+        args:
+          msg: "Quality gate {{ sonar.quality_gate_status }} → {{ sonar.report_url }} (task {{ sonar.task_id }})"
+
+      - name: notify-slack
+        module: shell
+        description: Send the report link to the notification channel (pseudo-code)
+        needs: [report]
+        args:
+          cmd: "echo 'Sonar report: {{ sonar.report_url }}'"

@@ -1,0 +1,33 @@
+# Runtime output: never committed
+var/
+logs/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# Tests and tooling
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local configuration and keys
+.env
+config.local.yaml
+*.pem
+*.key
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Java build output (if you build a Java service next to the tool)
+*.jar
+*.class
+
+# Machine-local start wrapper (not part of the project)
+/start_publish.sh

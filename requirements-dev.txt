@@ -1,0 +1,20 @@
+# Development and test tooling.
+#
+# Not needed to run ClearFlight -- `requirements.txt` is the service's own set.
+# This file is what CONTRIBUTING.md and CI install to run the suite:
+#
+#     pip install -r requirements.txt -r requirements-dev.txt
+#     python -m playwright install chromium      # browser tests only
+#
+# `requirements.lock` pins the runtime closure; the tools below are deliberately
+# left unpinned so a contributor is not blocked by a stale pytest. CI uses
+# whatever this file resolves to, so a broken release of one of them shows up in
+# CI rather than in a newcomer's terminal.
+
+pytest>=8.0
+httpx>=0.27
+flake8>=7.0
+
+# The browser suites (tests/test_ui*.py) skip themselves when this is missing,
+# so it is optional for backend work -- but keep it installed if you touch web/.
+playwright>=1.44

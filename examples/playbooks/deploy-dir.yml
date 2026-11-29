@@ -1,0 +1,52 @@
+# A generic deployment playbook: deploy the build artifacts into **the directory the caller names**.
+#
+# Design point: **there is no "environment" concept anywhere in this playbook**.
+# Whether it deploys to staging or production is decided by the workflow — whichever directory
+# `deploy_dir` is set to in its stage is where it deploys. The environment difference belongs to
+# orchestration (the workflow's stages), not to the action (the playbook). That is why one
+# playbook can be reused by several stages.
+#
+# The workflow's variables are injected as extra vars, so `{{ deploy_dir }}` / `{{ app_name }}` /
+# `{{ version }}` / `{{ deploy_root }}` / `{{ run_id }}` and the like are all usable here.
+- name: Deploy into the given directory
+  hosts: localhost
+  gather_facts: false
+  vars:
+    target: "{{ deploy_dir }}"
+  tasks:
+    - name: Create the deployment directory
+      ansible.builtin.file:
+        path: "{{ target }}"
+        state: directory
+
+    - name: Write the version
+      ansible.builtin.copy:
+        dest: "{{ target }}/VERSION"
+        content: "{{ version }}\n"
+
+    - name: Copy the build artifacts
+      ansible.builtin.command: "cp -r {{ workspace }}/dist/. {{ target }}/"
+      args:
+        creates: "{{ target }}/BUILD_INFO.json"
+
+    - name: Record the current deployment pointer (for rollback)
+      ansible.builtin.copy:
+        dest: "{{ deploy_root }}/CURRENT"
+        content: |
+          target={{ target }}
+          version={{ version }}
+          run_id={{ run_id }}
+
+    - name: Write the deployment record
+      ansible.builtin.copy:
+        dest: "{{ target }}/DEPLOY.log"
+        content: |
+          app={{ app_name }}
+          version={{ version }}
+          path={{ target }}
+          run_id={{ run_id }}
+          deployed_at={{ now }}
+
+    - name: Print the deployment result
+      ansible.builtin.debug:
+        msg: "deployed {{ app_name }} {{ version }} -> {{ target }}"

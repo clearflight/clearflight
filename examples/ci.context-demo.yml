@@ -1,0 +1,88 @@
+# Run context example
+#
+# Run it from the Runs page; the stored context is on the run detail page (Context tab).
+#
+# concept: each run has **one** context; a finished step writes its register result into it,
+# and any later stage / step can read it -- no matter how many stages apart.
+#
+# What to look at:
+#   1. Flat access `{{ ver.next_version }}`: a version computed in build is still available in release
+#   2. Structured access `{{ ctx.steps.<step> }}` / `{{ ctx.stages.<stage>.<step> }}`:
+#      same-named steps never shadow each other, so you can address one exactly
+#   3. `{{ ctx.vars.* }}` / `{{ ctx.env.* }}`: initial variables and built-in variables
+#   4. Failed steps also enter the context (status=ignored / failed, with failed: true),
+#      so downstream can build compensation branches on them
+#   5. The context is persisted in the run_contexts table and can still be queried after the run ends
+name: context-demo
+trigger: auto
+description: The workflow-level context — register results read across stages, and failed results that can be consumed
+version: "1"
+
+vars:
+  app: sample-app
+  base_version: "1.4.0"
+
+stages:
+  - name: build
+    display: Build
+    steps:
+      - name: bump
+        module: clearflight_version_bump
+        description: Compute the next version and write it into the context
+        args:
+          version: "{{ base_version }}"
+          part: minor
+        register: ver
+
+      - name: manifest
+        module: copy
+        description: Write a manifest using the version the previous step registered
+        needs: [bump]
+        args:
+          content: "{{ app }} {{ ver.next_version }}\n"
+          dest: "{{ workspace }}/VERSION"
+        artifacts: ["VERSION"]
+
+  - name: gate
+    display: Gate
+    needs: [build]
+    steps:
+      - name: flat-access
+        module: debug
+        description: Flat access — {{ ver }} is still available in a downstream stage
+        args:
+          msg: "flat: {{ app }} -> {{ ver.next_version }}"
+
+      - name: ctx-access
+        module: debug
+        description: Structured access — addressing exactly the bump step of the build stage
+        args:
+          msg: "structured: status={{ ctx.stages.build.bump.status }} version={{ ctx.steps.bump.next_version }} vars={{ ctx.vars.base_version }}"
+
+      # Deliberate failure: shows that failed results also enter the context for downstream use
+      - name: risky
+        module: clearflight_hello
+        description: This step fails, but ignore_errors lets the pipeline continue
+        args:
+          name: risky
+          fail: true
+        register: boom
+        ignore_errors: true
+
+      - name: saw-failure
+        module: debug
+        description: Read the failed step's context — this is what a compensation branch is built on
+        needs: [risky]
+        args:
+          msg: "risky: failed={{ boom.failed }} status={{ ctx.steps.risky.status }}"
+
+  - name: release
+    display: Release
+    needs: [gate]
+    when: "ver.next_version is defined"
+    steps:
+      - name: summary
+        module: debug
+        description: Summarise across three stages — variables plus structured state
+        args:
+          msg: "release {{ app }} {{ ver.next_version }} (base={{ ctx.vars.base_version }} bump={{ ctx.steps.bump.status }} risky={{ ctx.steps.risky.status }})"

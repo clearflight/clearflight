@@ -1,0 +1,71 @@
+# Custom module example
+#
+# Run it from the Runs page (the backend follows CLEARFLIGHT_BACKEND / config.yaml: ansible when installed,
+# the built-in executor otherwise).
+#
+# What to look at:
+#   1. A .py file under modules/ can be used as a module directly (the file name is the module name)
+#   2. It runs on both backends: the built-in executor follows the ansible protocol (args on stdin, JSON on stdout)
+#   3. Registered fields can be referenced by downstream steps as {{ ver.next_version }}
+#   4. A failed clearflight_http_check assertion fails the whole stage -- that is the CI gate
+name: custom-module-demo
+trigger: auto
+description: The custom modules under modules/ — clearflight_hello / clearflight_http_check / clearflight_version_bump
+version: "1"
+
+vars:
+  service_url: https://example.com
+  current_version: 1.4.2
+
+stages:
+  - name: build
+    display: Build
+    steps:
+      - name: greet
+        module: clearflight_hello
+        description: The minimal use of a custom module (read only, changed=false)
+        args:
+          name: clearflight
+        register: greet
+
+      - name: write-greeting
+        module: clearflight_hello
+        description: The same module with a path argument writes a file, reporting changed only when the content differs
+        needs: [greet]
+        args:
+          name: clearflight
+          path: build/greeting.txt
+
+  - name: gate
+    display: Gate
+    steps:
+      # Normal case: the 200 assertion passes. To see the gate block, change status to [599]
+      # -- the step then fails with the actual status code and the whole stage fails with it.
+      - name: homepage
+        module: clearflight_http_check
+        description: Request the homepage and assert the status code
+        args:
+          url: "{{ service_url }}"
+          status: [200]
+          timeout: 10
+        register: probe
+        retries: 2
+        retry_delay: 3
+
+  - name: release
+    display: Version
+    steps:
+      - name: next-version
+        module: clearflight_version_bump
+        description: Compute the next version
+        args:
+          version: "{{ current_version }}"
+          part: minor
+        register: ver
+
+      - name: show
+        module: debug
+        description: A downstream step referencing the previous custom module's output directly
+        needs: [next-version]
+        args:
+          msg: "next = {{ ver.next_version }}, homepage status {{ probe.status_code }}"

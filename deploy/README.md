@@ -1,0 +1,137 @@
+# Deployment
+
+Three scenarios: **a quick local trial**, **single-node production (systemd)**, and **behind a
+reverse proxy**.
+
+---
+
+## 1. Quick local trial (30 seconds)
+
+```bash
+./start.sh            # defaults to 127.0.0.1:8899
+```
+
+`start.sh` does three things: check the dependencies, `pip install -r requirements.txt` when
+something is missing, and run `python -m clearflight`. Data lands in `./var`, travelling with the
+project directory.
+
+Fine for looking at the features, not for running long term (no start on boot, no service user,
+no log rotation).
+
+---
+
+## 2. Single-node production (systemd, recommended)
+
+```bash
+sudo ./deploy/install.sh
+```
+
+What the script does:
+
+| Step | What |
+| --- | --- |
+| 1 | Install the system dependencies (python3 + venv, rsync, curl) |
+| 2 | rsync the code to `/opt/clearflight` (excluding `var/`, logs, `.venv`) |
+| 3 | Create the venv and install `requirements.txt` |
+| 4 | Create `/var/lib/clearflight` (0750), create the execution user `clearflight-runner`, generate `/etc/clearflight/env` (0600, with a fresh key) |
+| 5 | Install `clearflight.service` and `enable` it |
+| 6 | Start it and poll `/api/v1/system/health` until it reports healthy |
+
+**Idempotent**: running it again only updates the code and the dependencies, and never overwrites
+an existing `env` (the key stays).
+
+### Variables you can change at install time
+
+```bash
+sudo APP_DIR=/opt/clearflight DATA_DIR=/data/clearflight PORT=8080 ./deploy/install.sh
+```
+
+### Configuration file
+
+`/etc/clearflight/env` (0600, root only):
+
+| Variable | Meaning |
+| --- | --- |
+| `CLEARFLIGHT_DATA_DIR` | Data directory (run directory + workspace + logs; **the database is no longer stored here**) |
+| `CLEARFLIGHT_DB_URL` | PostgreSQL connection string; the installer writes one line for you — edit it to point at a managed database |
+| `CLEARFLIGHT_SECRET_KEY` | Master key for credential encryption. **Lose it and the existing credentials can never be decrypted**; back it up separately |
+| `CLEARFLIGHT_AUTH_TOKEN` | The operations token; mandatory when the service is reachable by others |
+| `CLEARFLIGHT_BACKEND` | `auto` / `ansible` / `local` |
+| `CLEARFLIGHT_DEMOTE` | Whether to drop privileges before executing (true by default; needs the service started as root) |
+| `CLEARFLIGHT_SCHEDULER_ENABLED` | The schedule scheduler; with several replicas, only one instance should have it on |
+
+After editing, `systemctl restart clearflight`.
+
+### Why the service runs as root
+
+A step has to `setuid` down to `clearflight-runner` before it executes, and the run directory has to
+be chowned to that user. Started as an ordinary user, `CLEARFLIGHT_DEMOTE` silently stops applying —
+and then a workflow is arbitrary command execution as the service user, which is not acceptable in
+production. The HTTP interface itself needs no root.
+
+---
+
+## 3. Behind a reverse proxy
+
+Paste `deploy/nginx.conf.example` into `http {}` (or save it as `conf.d/*.conf`) and change the
+domain.
+
+Two points that must be kept:
+
+1. **Turn buffering off for SSE**: `proxy_buffering off` + `proxy_read_timeout 1h`, otherwise the
+   live log accumulates and never arrives.
+2. **`access_log ... if=$clearflight_loggable`**: the URLs of `/events` and `/download` carry the
+   session token and the application access key (EventSource cannot send headers), and the default
+   `combined` format writes the full URL into the log. That `map` exists for exactly these two.
+
+With another load balancer in front, set `CLEARFLIGHT_TRUST_PROXY=1`, or rate limiting treats every
+request as the same IP.
+
+---
+
+## 4. Upgrading
+
+```bash
+cd /path/to/clearflight-src && git pull
+sudo ./deploy/install.sh        # code + dependencies + restart; data and key untouched
+```
+
+**Changing a migration means rebuilding the database**: `schema_migrations` compares checksums and
+refuses to start on a mismatch. There is one baseline migration (`m0001_initial`); editing it means
+changing the table structure.
+
+---
+
+## 5. Backup
+
+**Three** things to back up:
+
+```bash
+# 1) the database (all state lives here: runs, credentials, audit, release evidence)
+pg_dump -Fc "$(grep -oP '(?<=^CLEARFLIGHT_DB_URL=).*' /etc/clearflight/env)" \
+        -f clearflight-$(date +%F).dump
+
+# 2) artifacts, workspaces and logs
+tar czf clearflight-files-$(date +%F).tar.gz /var/lib/clearflight
+
+# 3) the master key (store it separately, never next to the backup)
+grep CLEARFLIGHT_SECRET_KEY /etc/clearflight/env
+```
+
+The database and the local artifacts are a pair: restoring only the database gives evidence with
+run records and no artifact files, restoring only the files gives the opposite.
+
+Data without the key → every credential is unusable; key without the data → meaningless.
+
+---
+
+## 6. Troubleshooting
+
+| Symptom | Look here first |
+| --- | --- |
+| It will not start | `journalctl -u clearflight -n 50` |
+| The page opens but the data never refreshes | Did the proxy turn `proxy_buffering` off for `/events` |
+| Every request is 429 | `CLEARFLIGHT_TRUST_PROXY=1` is not set behind the proxy, so rate limiting counts everything as one IP |
+| A step reports permission denied | The execution user and directory ownership: `ls -ld /var/lib/clearflight`; `CLEARFLIGHT_DEMOTE=false` is for debugging only |
+| No credential can be decrypted | `CLEARFLIGHT_SECRET_KEY` changed or was lost — use the one from the backup |
+| Schedules never fire | Is `CLEARFLIGHT_SCHEDULER_ENABLED` true; check the effective settings on the System page |

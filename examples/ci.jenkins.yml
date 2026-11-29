@@ -1,0 +1,83 @@
+# Jenkins remote build example (custom module clearflight_jenkins_executor)
+#
+# Run it from the Runs page (backend follows CLEARFLIGHT_BACKEND / config.yaml).
+#
+# Prerequisite: a Jenkins job that takes the parameters named below, and a credential of type
+# `jenkins` with the fields `user` + `api_token` (System → Credentials → New). The token is
+# referenced through `{{ cred.jenkins.api_token }}`, so it never appears in this file.
+#
+# What to look at:
+#   1. `job` is the plain path — folder jobs are written platform/payments/service, not /job/...
+#   2. `queue_timeout` and `build_timeout` are separate: "no free executor" and "the build is
+#      stuck" fail with different messages (the first names Jenkins' own `why`)
+#   3. The console log and a JSON status report land under jenkins/ and are collected by this
+#      step's `artifacts:` — named `console` / `status`, so later steps can read them as
+#      `{{ artifacts['remote-build'].console | first }}`
+#   4. `register: jk` gives the result back: result / build_number / queue_id / build_url /
+#      duration_ms / log_tail. A result in fail_on fails the step (UNSTABLE included by default;
+#      use `fail_on: [FAILURE]` to let it through)
+#   5. The step `timeout:` must be larger than queue_timeout + build_timeout: the engine kills the
+#      module at `timeout`, and a killed module cannot stop the Jenkins build
+name: jenkins-remote-build
+trigger: auto
+description: Build in Jenkins, follow the queue item, wait for the result and keep the console log as an artifact
+version: "1"
+
+vars:
+  jenkins_url: https://jenkins.example.com
+  service: platform/payments/service
+
+credentials: [jenkins]                 # custom type: user (text) + api_token (secret)
+
+stages:
+  - name: prepare
+    display: Prepare
+    steps:
+      - name: version
+        module: clearflight_version_bump
+        args: { version: "1.4.2", part: patch }
+        register: ver
+
+  - name: remote-build
+    display: Remote build
+    needs: [prepare]
+    steps:
+      - name: jenkins
+        module: clearflight_jenkins_executor
+        description: Trigger the Jenkins job and wait for the result
+        timeout: 6000                       # engine cap, above 600 + 5400
+        args:
+          url: "{{ jenkins_url }}"
+          user: "{{ cred.jenkins.user }}"
+          api_token: "{{ cred.jenkins.api_token }}"
+          job: "{{ service }}"
+          parameters:
+            BRANCH: "{{ branch | default('main') }}"
+            VERSION: "{{ ver.next_version }}"
+            DRY_RUN: false                  # sent as DRY_RUN=false (Jenkins wants lowercase)
+          queue_timeout: 600                # waiting for an executor
+          build_timeout: 5400               # the build itself
+          poll_interval: 5
+          fail_on: [FAILURE, ABORTED, NOT_BUILT]   # an UNSTABLE build may pass
+        register: jk
+        artifacts:
+          - {name: console, path: "jenkins/*.log"}
+          - {name: status,  path: "jenkins/*.json"}
+
+  - name: report
+    display: Report
+    needs: [remote-build]
+    steps:
+      - name: summary
+        module: debug
+        args:
+          msg: >-
+            Jenkins {{ jk.result }} in {{ jk.duration_ms }}ms ·
+            build #{{ jk.build_number }} (queue {{ jk.queue_id }}) ·
+            {{ jk.build_url }}
+
+      - name: evidence
+        module: shell
+        description: The log is on disk in the workspace, so any later step can read it
+        args:
+          cmd: 'tail -n 20 {{ jk.console_log }}'

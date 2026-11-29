@@ -1,0 +1,11 @@
+# Style gate for the service code.
+#
+# The whole package is expected to be clean; the single exception is the frozen
+# baseline migration. clearflight/migrations/m0001_initial.py is
+# checksum-verified at startup (a database that disagrees with the code refuses
+# to start), so reflowing its long lines would break every existing
+# installation -- the file is data, not style.
+[flake8]
+max-line-length = 110
+per-file-ignores =
+    clearflight/migrations/m0001_initial.py:E501

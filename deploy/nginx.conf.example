@@ -1,0 +1,61 @@
+# clearflight reverse proxy example (nginx)
+#
+# Place it one of two ways:
+#   A. paste everything below into the http { ... } block of /etc/nginx/nginx.conf
+#   B. save it as /etc/nginx/conf.d/clearflight.conf (conf.d is already inside the http block)
+#
+# Two things are essential and neither can be dropped:
+#   1. SSE must have buffering off, otherwise events pile up and the page looks "not refreshing"
+#   2. access_log must skip /events and /download -- these requests put the session token and
+#      the application access key in the query string (EventSource / <a download> cannot send
+#      headers), and the default combined format writes the full URL to the log
+
+# Log switch: these two path patterns are not written to access_log
+map $uri $clearflight_loggable {
+    ~^/api/v1/.*/events$     0;
+    ~^/api/v1/.*/download$   0;
+    default                  1;
+}
+
+upstream ansible_flow {
+    server 127.0.0.1:8899;
+    keepalive 16;
+}
+
+server {
+    listen 80;
+    server_name ci.example.com;      # change to your domain
+
+    # Artifact / log downloads can be large
+    client_max_body_size 64m;
+    proxy_read_timeout 300s;
+
+    access_log /var/log/nginx/clearflight.access.log combined if=$clearflight_loggable;
+    error_log  /var/log/nginx/clearflight.error.log warn;
+
+    # Normal requests
+    location / {
+        proxy_pass http://ansible_flow;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection        "";
+    }
+
+    # SSE: no buffering, long timeout, otherwise "live logs" refresh only every few minutes
+    location ~ ^/api/v1/.*/events$ {
+        proxy_pass http://ansible_flow;
+        proxy_http_version 1.1;
+        proxy_set_header Host       $host;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+        chunked_transfer_encoding off;
+    }
+}
+
+# If there is another load balancer / WAF in front, make it append to X-Forwarded-For instead of
+# overwriting it, and set CLEARFLIGHT_TRUST_PROXY=1 in /etc/clearflight/env, otherwise rate limiting counts all clients as one IP.

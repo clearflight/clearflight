@@ -1,0 +1,3 @@
+# Two forms instead of free text: a bug report without the version, the deploy shape and the
+# execution backend takes a round trip to answer. Blank issues stay off so the forms are used.
+blank_issues_enabled: false
