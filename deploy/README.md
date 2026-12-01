@@ -33,7 +33,7 @@ What the script does:
 | 1 | Install the system dependencies (python3 + venv, rsync, curl) |
 | 2 | rsync the code to `/opt/clearflight` (excluding `var/`, logs, `.venv`) |
 | 3 | Create the venv and install `requirements.txt` |
-| 4 | Create `/var/lib/clearflight` (0750), create the execution user `clearflight-runner`, generate `/etc/clearflight/env` (0600, with a fresh key) |
+| 4 | Create `/var/lib/clearflight` (0750), create the execution user `clearflight-runner`, write `/etc/clearflight/env` (0600) and generate its two keys with `deploy/gen-keys.sh` |
 | 5 | Install `clearflight.service` and `enable` it |
 | 6 | Start it and poll `/api/v1/system/health` until it reports healthy |
 
@@ -62,6 +62,34 @@ sudo APP_DIR=/opt/clearflight DATA_DIR=/data/clearflight PORT=8080 ./deploy/inst
 | `CLEARFLIGHT_SCHEDULER_ENABLED` | The schedule scheduler; with several replicas, only one instance should have it on |
 
 After editing, `systemctl restart clearflight`.
+
+### The two keys
+
+`install.sh` does not invent secrets inline. `deploy/gen-keys.sh` is the one place that generates
+them, and `--help` there explains what each is for and where it is read.
+
+```bash
+sudo ./deploy/gen-keys.sh --help                 # what the two keys are, and what breaks
+sudo ./deploy/gen-keys.sh --write                # fill in what /etc/clearflight/env is missing
+sudo ./deploy/gen-keys.sh --write --force        # rotation: replace both values
+sudo ./deploy/gen-keys.sh --write /tmp/env.test  # a different file
+```
+
+`--write` is idempotent: a key that is already set and non-empty is kept, which is why
+`install.sh` can call it on every run. A key that is missing from the env file but present under
+`<data_dir>` is adopted instead of regenerated, so upgrading an older install cannot orphan stored
+credentials. It prints a SHA-256 fingerprint rather than the value, so two replicas can be compared
+without pasting a secret into a ticket.
+
+| Key | Used for | If it is lost |
+| --- | --- | --- |
+| `CLEARFLIGHT_SECRET_KEY` | encrypting credential values at rest | existing credentials can never be decrypted |
+| `CLEARFLIGHT_CLIENT_TOKEN_KEY` | signing API client tokens (`cfc1.…`) | tokens in flight die (one hour); nothing stored is affected |
+
+Neither is required for the service to start: with both unset they are generated into
+`<data_dir>/secret.key` and `<data_dir>/client_token.key` on first use. That is fine for a single
+instance — replicas must share the values from the environment file, or one rejects the other's
+tokens.
 
 ### Why the service runs as root
 

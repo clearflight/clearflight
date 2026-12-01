@@ -168,7 +168,7 @@ The service creates its own schema on first start — pointing it at an empty da
 
 **Register the first administrator before the port is reachable from anywhere else.** Until an account exists, anonymous callers are treated as a system administrator of every application — that is what makes a fresh install configurable at all, but it also means whoever arrives first owns it. `start.sh` binds `127.0.0.1` for exactly this reason: start it, register, and only then put a reverse proxy in front. Setting `CLEARFLIGHT_AUTH_TOKEN` removes anonymous access entirely, at the cost of being API-only (a browser cannot send the header).
 
-For a long-running server, `sudo ./deploy/install.sh` does it in one shot: the role and database, code to `/opt/clearflight`, data under `/var/lib/clearflight` (0750), an unprivileged `clearflight-runner` execution user, `/etc/clearflight/env` (0600, fresh encryption key) and a systemd unit. Re-running it updates only the code; data and keys are untouched. The service binds `127.0.0.1` only — expose it through nginx; an example config with the required SSE settings is in [`deploy/nginx.conf.example`](deploy/nginx.conf.example).
+For a long-running server, `sudo ./deploy/install.sh` does it in one shot: the role and database, code to `/opt/clearflight`, data under `/var/lib/clearflight` (0750), an unprivileged `clearflight-runner` execution user, `/etc/clearflight/env` (0600, with both keys written by [`deploy/gen-keys.sh`](deploy/gen-keys.sh)) and a systemd unit. Re-running it updates only the code; data and keys are untouched. The service binds `127.0.0.1` only — expose it through nginx; an example config with the required SSE settings is in [`deploy/nginx.conf.example`](deploy/nginx.conf.example).
 
 
 ## Agent skills

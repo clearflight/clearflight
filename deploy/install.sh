@@ -178,18 +178,6 @@ if [[ -f "$ENV_FILE" ]]; then
   log "    $ENV_FILE already exists, keeping the current config (secrets are not overwritten)"
 else
   umask 077
-  SECRET="$("$APP_DIR/.venv/bin/python" - <<'PY'
-try:
-    from cryptography.fernet import Fernet
-    print(Fernet.generate_key().decode())
-except Exception:
-    import secrets
-    print(secrets.token_urlsafe(48))
-PY
-)"
-  # Deliberately a second, unrelated key: token signatures must not weaken when the credential
-  # key is absent (plain mode), and rotating one must not invalidate the other.
-  TOKEN_KEY="$("$APP_DIR/.venv/bin/python" -c 'import secrets; print(secrets.token_urlsafe(48))')"
   cat > "$ENV_FILE" <<EOF
 # clearflight runtime config (0600, root only)
 CLEARFLIGHT_DATA_DIR=$DATA_DIR
@@ -197,14 +185,6 @@ CLEARFLIGHT_DATA_DIR=$DATA_DIR
 # PostgreSQL connection string. Created by this installer when the local cluster is reachable;
 # point it at a managed server instead by editing this line.
 ${DB_URL:+CLEARFLIGHT_DB_URL=$DB_URL}
-
-# Master key for credential encryption. **Lose it and existing credentials can never be decrypted**; back it up separately.
-CLEARFLIGHT_SECRET_KEY=$SECRET
-
-# Signing key for application API client tokens (`cfc1.…`). Not the credential key: the two are
-# separate so a deployment without `cryptography` still signs with a real secret. Must be the same
-# on every replica, otherwise a token issued by one is rejected by another.
-CLEARFLIGHT_CLIENT_TOKEN_KEY=$TOKEN_KEY
 
 # Ops token: empty = auth disabled (local only). Must be set when exposed externally.
 #CLEARFLIGHT_AUTH_TOKEN=
@@ -219,8 +199,14 @@ CLEARFLIGHT_DEMOTE=true
 CLEARFLIGHT_SCHEDULER_ENABLED=true
 EOF
   chmod 600 "$ENV_FILE"
-  log "    generated $ENV_FILE (new CLEARFLIGHT_SECRET_KEY and CLEARFLIGHT_CLIENT_TOKEN_KEY, back both up)"
+  log "    wrote $ENV_FILE (configuration only)"
 fi
+
+# The two keys are not inlined here: `deploy/gen-keys.sh` is the one place that generates them,
+# documents what each is for, and only fills in what is missing -- so rerunning the installer
+# never rotates a key that stored credentials depend on. `--help` there explains both keys.
+PYTHON="$APP_DIR/.venv/bin/python" DATA_DIR="$DATA_DIR" \
+  "$SRC_DIR/deploy/gen-keys.sh" --write "$ENV_FILE"
 
 # ---------------------------------------------------------------- 5 systemd
 log "5/6 systemd unit"

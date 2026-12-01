@@ -24,9 +24,16 @@ they had missed.
 Application API tokens (`cfc1.…`) are signed with `CLEARFLIGHT_CLIENT_TOKEN_KEY`, which is separate
 from the credential key on purpose (see `docs/credentials.md`). Nothing breaks on upgrade:
 
-- a fresh install gets both keys written into `/etc/clearflight/env` by `install.sh`;
+- a fresh install has both keys written into `/etc/clearflight/env` by `deploy/gen-keys.sh`, which
+  `install.sh` calls;
 - an existing installation keeps its env file untouched, so the variable stays unset and a key is
-  generated into `<data_dir>/client_token.key` on first use;
+  generated into `<data_dir>/client_token.key` on first use. Fill it in explicitly whenever more
+  than one instance runs:
+
+  ```bash
+  sudo ./deploy/gen-keys.sh --write   # keeps the existing credential key, adds the missing one
+  sudo systemctl restart clearflight
+  ```
 - **only replicas (or multi-worker) deployments must set it by hand**, to the same value on every
   instance. Otherwise each process signs with its own key and tokens fail across instances; the
   handshake reports `settings.client_token_key_source = generated` when that is the case.

@@ -216,6 +216,21 @@ Encryption and token signing use **different** keys, and that is deliberate:
 | Credential key | `CLEARFLIGHT_SECRET_KEY` | `<data_dir>/secret.key` | Encrypts credential values at rest (Fernet, or PBKDF2 over a passphrase) |
 | Token key | `CLEARFLIGHT_CLIENT_TOKEN_KEY` | `<data_dir>/client_token.key` | HMAC signature of application API tokens (`cfc1.…`) |
 
+`deploy/gen-keys.sh` is the one place that produces them (a script rather than magic inside the
+installer, so the procedure can be read, repeated and audited):
+
+```bash
+sudo ./deploy/gen-keys.sh                   # print both keys, e.g. for a secret manager
+sudo ./deploy/gen-keys.sh --write           # write what /etc/clearflight/env is missing
+sudo ./deploy/gen-keys.sh --write --force   # rotation: replace both
+```
+
+`--write` keeps a key that is already set (so `install.sh` can call it on every run, and a rerun
+never rotates a key that ciphertext depends on); a key that is missing from the environment but
+present under `<data_dir>` is **adopted** rather than regenerated — naming fresh bytes there would
+orphan every stored credential. `--force` is the only way to change one. It prints a SHA-256
+fingerprint instead of the value, which is enough to check that two replicas agree.
+
 They are not interchangeable. A single shared key would mean that a deployment without
 `cryptography` — the plain-mode case, where there is no credential key at all — also had no token
 key; the old behaviour then signed with a public constant, and anyone could mint a token. The token
