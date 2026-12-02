@@ -11,7 +11,7 @@
 #      the release evidence tab shows the field lights
 #
 # Coverage checklist (walk through it against the run detail):
-#   [workflow] name / description / version / vars / env / timeout / notify / on_failure
+#   [workflow] name / description / version / vars / env / tools / timeout / notify / on_failure
 #   [stage]    needs (DAG) / when / parallel(true|false|omitted) / env / artifacts
 #   [step]     needs / module / tasks (multiple modules) / args(dict|string) / playbook / description
 #              register / when / ignore_errors / retries / retry_delay / retry_backoff
@@ -46,6 +46,17 @@ name: all-features
 trigger: auto
 description: All-features demo — DAG / parallelism / conditions / retry back-off / timeout / ignored errors / manual gate / multi-environment / artifacts / field-light report / notifications
 version: "1"
+
+# ---------------------------------------------------------------- tools (optional)
+# Absolute paths of the toolchain this pipeline calls. Declaring one does two things:
+# `{{ tools.npm }}` renders to that path, and its directory is prepended to every step's PATH
+# (`npm ci` starts `node` through a `#!/usr/bin/env node` shebang, so naming the command alone
+# is not enough). A declared path is checked at preflight as the demoted step user.
+# Ask the runner what it has: GET /api/v1/system/tools
+# Left commented out on purpose: without the block the workflow behaves exactly as before.
+# tools:
+#   java: /opt/clearflight-tools/java/bin/java
+#   mvn: /opt/clearflight-tools/bin/mvn
 
 # ---------------------------------------------------------------- total timeout
 # On expiry the run finishes as a cancel and the verdict is recorded as timed_out. There is a

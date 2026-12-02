@@ -140,6 +140,24 @@ def info(repos: Repositories = Depends(get_repositories),
     )
 
 
+@router.get("/tools", summary="Executables a step can name in the workflow's `tools:` block")
+def tools(_: Principal = Depends(require_actor)) -> Dict[str, Any]:
+    """What to write in `tools:` -- absolute path and version, for this runner.
+
+    The question this answers is practical: a workflow author needs `npm: /usr/local/node20/bin/npm`,
+    and there are three plausible directories plus a version manager's shadow tree. Guessing
+    wrong is not a syntax error, it is a `command not found` in stage four.
+
+    Authenticated but not administrator-only: it is read-only host inventory (paths and
+    versions), and the people who write workflows are the people who need it. The probe is
+    cached for a minute in `toolchain`.
+    """
+    from ...core import toolchain
+
+    return {"directories": toolchain.search_dirs(),
+            "tools": toolchain.probe(with_versions=True)}
+
+
 @router.get("/inventory", response_model=SystemInventoryOut,
             summary="Deployment inventory (system administrator)")
 def inventory(repos: Repositories = Depends(get_repositories),

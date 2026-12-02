@@ -36,6 +36,7 @@ from . import backend_ansible, backend_local, events, logstore, redact, script_c
 from .backend_local import ExecContext, ModuleResult
 from .core.config import Settings, get_settings
 from .core.logging import bind, get_logger, unbind
+from .core import toolchain
 from . import modules
 from .core.metrics import gauge, incr, observe
 from .core.security import PathPolicy, SecurityError
@@ -1168,7 +1169,7 @@ class Engine:
         if run.get("phase") == "created":
             error = self._prepare(run_id, run, wf)
             if error:
-                logstore.append(run_id, "error", f"Credential preflight failed: {error}")
+                logstore.append(run_id, "error", f"Preflight failed: {error}")
                 self.repos.runs.update(run_id, status="failed", finished_at=_now(),
                                        phase="finished", owner="", lease_until="",
                                        message=error)
@@ -1284,7 +1285,16 @@ class Engine:
         variables.update(params)
         variables.update(self._builtin_vars(run_id, wf, params, workspace, settings,
                                             now=started))
+        tools, tool_error = self._resolve_tools(wf, variables)
+        if tool_error:
+            return tool_error
+        if tools:
+            logstore.append(run_id, "info",
+                            "tools: " + ", ".join(f"{n}={p}" for n, p in tools.items()))
         self._register_protected_vars(run_id, wf, params)
+        # Checked here, injected later: `_rerun_variables` resolves the table again for the
+        # execution itself. `tools` never enters the recorded context -- it is a template
+        # table, not run state, and `ctx.vars` is defined as "what the initiator declared".
         ctx_view = self._init_context(run_id, wf, params, variables)
         self._ctx_views[run_id] = ctx_view
 
@@ -1972,11 +1982,18 @@ class Engine:
         self._ctx_views[run_id] = ctx_view
         self._seed_seq(run_id)
 
+        # A rerun is a new execution against whatever this runner looks like today, so the
+        # `tools:` block is resolved again and checked strictly here rather than trusted from
+        # the first attempt (`_rerun_variables` only fills the variable table).
+        tools, tool_error = self._resolve_tools(wf, variables)
+        variables["tools"] = tools
+
         cred_error = self._preflight_credentials(run_id, wf)
-        if cred_error:
-            logstore.append(run_id, "error", f"Credential preflight failed: {cred_error}")
+        preflight_error = tool_error or cred_error
+        if preflight_error:
+            logstore.append(run_id, "error", f"Preflight failed: {preflight_error}")
             self.repos.runs.update(run_id, status="failed", finished_at=_now(),
-                                   duration_ms=_ms(started), message=cred_error)
+                                   duration_ms=_ms(started), message=preflight_error)
             run = self.repos.runs.get(run_id)
             events.emit(run_id, "run", run=run)
             events.emit(run_id, "done", run=run)
@@ -2250,6 +2267,11 @@ class Engine:
             if key in step_names and key not in register_names:
                 continue
             variables[key] = value
+        # Re-resolved rather than copied from the first execution: a rerun is a new execution
+        # and the runner may have changed. A broken declaration yields `{}` here; the rerun
+        # entry point checks it strictly before advancing any stage.
+        tools, _error = self._resolve_tools(wf, variables)
+        variables["tools"] = tools
         return variables
 
     def _preload_results(self, run_id: str, stage: Stage, hit_names: Set[str],
@@ -2636,6 +2658,10 @@ class Engine:
         # `{{ artifacts.<stage>.<name> }}`: always present, so "no such artifact yet" is a
         # normal undefined-variable error with candidates rather than "artifacts is undefined"
         step_vars = {**step_vars, "artifacts": variables.get("artifacts") or {}}
+        # The resolved declaration is the platform's, not an injectable variable: a credential
+        # type with `extra_vars: {tools: ...}` must not be able to point `{{ tools.npm }}` at
+        # a binary the preflight never checked.
+        step_vars = {**step_vars, "tools": variables.get("tools") or {}}
 
         tasks = step.effective_tasks()
         # display column: task name list for multiple tasks, module/playbook for one
@@ -2779,6 +2805,18 @@ class Engine:
                     # everything inside the workspace writable, so a step-chosen workspace is
                     # a step-chosen write boundary.
                     "CLEARFLIGHT_WORKSPACE": str(workspace)})
+        # `tools:` directories go in front of PATH *after* the workflow's env layers were
+        # applied. A step that writes `PATH: /opt/foo/bin` replaces the inherited value (the
+        # backends assign it), and without this its own declared tools would disappear from
+        # the very command that references them. `npm ci` also spawns `node` through
+        # `#!/usr/bin/env node`, which no amount of `{{ tools.npm }}` substitution can fix.
+        tool_dirs = toolchain.tool_dirs(variables.get("tools") or {})
+        if tool_dirs:
+            # The base is the step's own PATH when it set one, otherwise the service's PATH --
+            # which is what the backend would have inherited. Using "" here would *replace*
+            # the inherited PATH with the tool directories and take /usr/bin with it.
+            base_path = str(env.get("PATH") or os.environ.get("PATH") or "")
+            env["PATH"] = toolchain.prepend_path(base_path, tool_dirs)
         if dropped:
             logstore.append(
                 run_id, "warn",
@@ -2989,8 +3027,12 @@ class Engine:
         initiator: once the run starts no step should silently rewrite them, otherwise
         `{{ key }}` points at different things in different steps and the variable table
         rebuilt on rerun would differ from the first execution.
+
+        `tools` belongs here for the same reason: it is the run's resolved tool paths, not a
+        value a step may publish. A step writing `tools` would make `{{ tools.npm }}` name
+        something the preflight never checked.
         """
-        keys: Set[str] = set(BUILTIN_KEYS)
+        keys: Set[str] = set(BUILTIN_KEYS) | {"tools"}
         keys |= set((wf.vars or {}).keys())
         keys |= set((params or {}).keys())
         self._protected[run_id] = keys
@@ -3314,6 +3356,44 @@ class Engine:
             if n and n not in out:
                 out.append(n)
         return out
+
+    def _resolve_tools(self, wf: Workflow, variables: Dict[str, Any]
+                       ) -> Tuple[Dict[str, str], str]:
+        """Render and check the workflow's `tools:` block; returns (paths, error).
+
+        Runs before the first step on purpose. A declared tool is a promise about this host,
+        and a run that discovers "npm is not installed" in stage four has already spent the
+        build time of stages one through three -- while the log line that would explain it is
+        a `command not found` from inside a shell script.
+
+        The permission check uses the *step* user (`check_executable`), not root: the service
+        is usually root, and root can execute a file a demoted step cannot.
+        """
+        declared = getattr(wf, "tools", None) or {}
+        if not declared:
+            return {}, ""
+        paths: Dict[str, str] = {}
+        problems: List[str] = []
+        for name, raw in declared.items():
+            try:
+                value = str(templating.render_value(raw, variables)).strip()
+            except Exception as exc:
+                problems.append(f"tools.{name}: cannot render {raw!r}: {exc}")
+                continue
+            shape = toolchain.check_path_shape(value, what=f"tools.{name}")
+            if shape:
+                problems.append(shape)
+                continue
+            why = toolchain.check_executable(value, self._run_user or "")
+            if why:
+                problems.append(f"tools.{name} = {value} {why}")
+                continue
+            paths[name] = value
+        if problems:
+            return {}, ("tool preflight failed: " + "; ".join(problems)
+                        + ". Install the tool on this runner, or correct the path in the "
+                          "workflow's `tools:` block.")
+        return paths, ""
 
     def _preflight_credentials(self, run_id: str, wf: Workflow) -> str:
         """Return the error description (empty means passed). Failure must come before the

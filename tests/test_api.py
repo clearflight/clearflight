@@ -138,6 +138,13 @@ class TestBasics(ApiTestCase):
         self.assertIn("retention_days", inv["settings"])
         self.assertIn("pool", inv["database"])
 
+    def test_tools_probe_for_the_tools_block(self):
+        body = self.get("/api/v1/system/tools").json()
+        self.assertTrue(any(d["path"] == "/usr/bin" for d in body["directories"]))
+        for item in body["tools"]:
+            self.assertTrue(item["path"].startswith("/"), item)
+            self.assertEqual(set(item), {"name", "path", "version"})
+
     def test_not_found_envelope(self):
         r = self.get("/api/v1/runs/abcdefabcdef")
         self.assertEqual(r.status_code, 404)

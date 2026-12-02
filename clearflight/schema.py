@@ -27,6 +27,7 @@ import warnings
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .core import toolchain
 from .core.constants import BUILTIN_KEYS, ROLE_NAME_RE
 
 # `register` is an ansible keyword; keep the field name and silence pydantic's shadow warning
@@ -563,6 +564,17 @@ class Workflow(BaseModel):
     version: str = "1"
     vars: Dict[str, Any] = Field(default_factory=dict)
     env: Dict[str, str] = Field(default_factory=dict)
+    #: Absolute paths of the tools this workflow calls, referenced as `{{ tools.<name> }}`:
+    #:
+    #:     tools:
+    #:       java: /opt/clearflight-tools/java/bin/java
+    #:       npm: /usr/local/node20/bin/npm
+    #:
+    #: Declaring a tool (a) makes the template resolve to exactly one binary and (b) puts its
+    #: directory in front of every step's PATH -- `npm ci` spawns `node`, `mvn` spawns `java`,
+    #: and neither comes from the resolved command itself. A declared path that does not exist,
+    #: or that the demoted step user cannot execute, fails the run at preflight.
+    tools: Dict[str, str] = Field(default_factory=dict)
     on_failure: List[str] = Field(default_factory=list)
     stages: List[Stage]
     #: Bound credential names; the injection scope covers the whole workflow
@@ -612,6 +624,21 @@ class Workflow(BaseModel):
     @classmethod
     def _as_user_credentials(cls, value: Any) -> List[str]:
         return as_credential_list(value)
+
+    @field_validator("tools")
+    @classmethod
+    def _check_tools(cls, value: Dict[str, str]) -> Dict[str, str]:
+        """Validate names and path shape at load time.
+
+        Existence is not checked here: the value may be `{{ node_home }}/bin/npm`, and the
+        variable table only exists once the run starts. The run's preflight does that check,
+        as the user the step will run as.
+        """
+        for name, raw in (value or {}).items():
+            problem = toolchain.validate_declaration(str(name), raw)
+            if problem:
+                raise ValueError(problem)
+        return value
 
     # Not a YAML field: backfilled after loading
     path: Optional[str] = None
@@ -667,7 +694,13 @@ class Workflow(BaseModel):
         looked like it produced the value, and downstream silently read the old one. Failing at
         load time turns a debugging session into a message.
         """
-        reserved = set(BUILTIN_KEYS) | {str(k) for k in (self.vars or {})}
+        if "tools" in (self.vars or {}):
+            raise ValueError(
+                "`tools` is a reserved name: declare absolute paths in the workflow-level "
+                "`tools:` block (`tools: {npm: /usr/local/bin/npm}`), not under `vars`. The "
+                "resolved declaration replaces the variable at run time, so a var of that name "
+                "would never be read.")
+        reserved = set(BUILTIN_KEYS) | {"tools"} | {str(k) for k in (self.vars or {})}
         clashes: List[str] = []
         for stage in self.stages:
             for step in stage.steps:
@@ -683,8 +716,8 @@ class Workflow(BaseModel):
             raise ValueError(
                 "these steps write a name the run already owns, so the write would be "
                 "dropped: " + "; ".join(clashes) + ". Reserved names are the built-ins ("
-                + ", ".join(sorted(BUILTIN_KEYS)) + ") plus workflow vars. Write the result "
-                "under a new name (e.g. `release_version`) and reference that downstream.")
+                + ", ".join(sorted(BUILTIN_KEYS)) + "), `tools`, and workflow vars. Write the "
+                "result under a new name (e.g. `release_version`) and reference that downstream.")
         return self
 
     @property

@@ -182,7 +182,7 @@ copying its directory into your agent's skills folder.
 
 | Document | Contents |
 | --- | --- |
-| [`docs/workflow-authoring.md`](docs/workflow-authoring.md) | Workflow YAML: variables, context, state machine, dependencies, rerun, approval and input gates, git workflow sources |
+| [`docs/workflow-authoring.md`](docs/workflow-authoring.md) | Workflow YAML: variables, tools, context, state machine, dependencies, rerun, approval and input gates, git workflow sources |
 | [`docs/examples.md`](docs/examples.md) | The bundled reference workflows, one line each, and where to copy them |
 | [`docs/releases-and-components.md`](docs/releases-and-components.md) | Component registry and templates, release flow and versions, release policy, schedules |
 | [`docs/component-templates.md`](docs/component-templates.md) | Per-application custom fields: the eleven control types, validation, and why a template never changes what a release runs |

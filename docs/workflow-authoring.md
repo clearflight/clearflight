@@ -17,6 +17,9 @@ vars:                          # variables, overridable by params
   version: "1.0.0"
 env:                           # environment variables (workflow level)
   CI: "true"
+tools:                         # absolute paths of the tools steps call (see "Tools")
+  java: /opt/clearflight-tools/java/bin/java
+  npm: /usr/local/node20/bin/npm
 on_failure: [notify]           # stages to run after any stage fails (alerting / rollback)
 credentials: [ops-api]         # workflow-level credential binding (optional, see "Credential management")
 user_credentials: [jira]       # the initiator's own tokens (optional; never shared, never falls back)
@@ -60,6 +63,59 @@ a schedule, against its creator); a run with no user identity (operator token, C
 the workflow declares any, and a missing token fails preflight with the owner's name. There is no
 fallback to the application credential, and declaring the same name under both keys is a
 validation error. See `docs/credentials.md → Personal credentials`.
+
+### Tools (`tools`)
+
+A step's shell is not a login shell: `update-alternatives`, sdkman in `.bashrc`, nvm under
+`$HOME/.nvm` and the `$JAVA_HOME` in an operator's terminal are all invisible to it. What is
+left is the service process's PATH, and "which node happens to be on it today" is not something
+a pipeline should guess. `tools` states the answer:
+
+```yaml
+tools:
+  java: /opt/clearflight-tools/java/bin/java
+  npm: /usr/local/node20/bin/npm
+
+stages:
+  - name: build
+    steps:
+      - name: package
+        module: shell
+        args:
+          cmd: "{{ tools.npm }} ci && {{ tools.mvn }} -B package"
+```
+
+Declaring a tool does two things:
+
+1. `{{ tools.<name> }}` renders to that absolute path, so the command line names exactly one
+   binary.
+2. The tool's **directory is prepended to every step's PATH**. This is not a convenience:
+   `npm ci` starts `node` from a `#!/usr/bin/env node` shebang, and `mvn` looks for `java` on
+   PATH. Substituting the command alone would still fail with `sh: 1: node: not found`.
+
+Rules:
+
+| Item | Rule |
+|---|---|
+| Name | `^[a-z][a-z0-9_]{0,31}$`. Lowercase and underscore only: Jinja reads `tools.my-tool` as a subtraction |
+| Value | An absolute path, or a template (`{{ node_home }}/bin/npm`) that renders to one. `~` and relative paths are rejected — a step's `HOME` is the run workspace |
+| Reserved names | `path`, `home`, `pythonpath`, `ctx`, `inputs`, `artifacts`, `vars`, `cred`, `tools`, … (they name environment variables or template namespaces) |
+| Level | Workflow level only. A step that needs a different binary should write its path directly |
+| Existence | Checked at preflight, as the **demoted step user**. A declared tool that is missing, not executable, or hidden behind a `0700` directory fails the run before any stage runs |
+
+There are no built-in defaults: a workflow that does not declare `tools` behaves exactly as
+before, and `{{ tools.java }}` is undefined. This keeps "which JDK did this run use?" answerable
+from the YAML alone.
+
+To find what to write, ask the runner:
+
+```bash
+# Authenticated. Returns {directories: [...], tools: [{name, path, version}]}
+curl -s "$CLEARFLIGHT_API/api/v1/system/tools" -H "Authorization: Bearer $TOKEN"
+```
+
+It probes `/opt/clearflight-tools/bin`, `/usr/local/bin`, `/usr/bin` and `/bin` (in that order),
+then `PATH`, and reports the absolute path each name would resolve to.
 
 ### Built-in variables
 
