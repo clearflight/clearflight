@@ -184,13 +184,29 @@ def prepend_path(base: str, dirs: Iterable[str]) -> str:
 # ---------------------------------------------------------------- discovery (operator)
 
 
-def which(name: str) -> str:
-    """Absolute path of `name`, preferring the stable toolchain directory."""
+def candidates(name: str) -> List[str]:
+    """Every place `name` can be found, stable toolchain directory first.
+
+    More than one answer matters because the first hit is not necessarily the one a step can
+    execute: on a host where the operator installed Node through `nvm`, `/usr/bin/npm` may be a
+    shim while the real one lives under a 0700 `$HOME`. Listing them lets `probe()` pick the
+    first that the step user may actually run instead of advertising a path preflight rejects.
+    """
+    found: List[str] = []
     for directory in SEARCH_DIRS:
         candidate = os.path.join(directory, name)
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    return shutil.which(name) or ""
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK) and candidate not in found:
+            found.append(candidate)
+    on_path = shutil.which(name)
+    if on_path and on_path not in found:
+        found.append(on_path)
+    return found
+
+
+def which(name: str) -> str:
+    """Absolute path of `name`, preferring the stable toolchain directory."""
+    found = candidates(name)
+    return found[0] if found else ""
 
 
 def _version(path: str, args: Sequence[str]) -> str:
@@ -212,32 +228,47 @@ def _version(path: str, args: Sequence[str]) -> str:
     return ""
 
 
-def probe(with_versions: bool = False) -> List[Dict[str, str]]:
+def probe(with_versions: bool = False, run_user: str = "") -> List[Dict[str, Any]]:
     """Tools an operator can name in `tools:`, with the absolute path the step would get.
 
     Answers the actual question ("what do I write in the YAML?") without making the operator
     guess between /usr/bin, /usr/local/bin and a version-manager directory. Cached for a
     minute: installing a tool and refreshing the page is not a workflow.
+
+    When `run_user` is given, each entry is also judged as that user, and the first candidate
+    that user may execute wins. Without it the list can advertise a path that preflight will
+    refuse -- `/root/.nvm/.../npm` is visible to root and hidden from `clearflight-runner` by a
+    0700 home, which is a `command not found` the author cannot explain from the YAML alone.
     """
-    key = "versions" if with_versions else "paths"
+    key = ("versions" if with_versions else "paths", run_user)
     now = time.time()
     if _CACHE.get("key") == key and now - _CACHE.get("at", 0.0) < _CACHE_TTL:
         return _CACHE["value"]
 
-    found: List[Tuple[str, str, Tuple[str, ...]]] = []
+    found: List[Tuple[str, str, Tuple[str, ...], str]] = []
     for name, args in PROBED:
-        path = which(name)
-        if path:
-            found.append((name, path, args))
+        options = candidates(name)
+        if not options:
+            continue
+        path, reason = options[0], ""
+        if run_user:
+            for option in options:
+                if not check_executable(option, run_user):
+                    path = option
+                    break
+            else:
+                reason = check_executable(options[0], run_user)
+        found.append((name, path, args, reason))
 
     versions: Dict[str, str] = {}
     if with_versions and found:
         with ThreadPoolExecutor(max_workers=8) as pool:
             lines = pool.map(lambda item: _version(item[1], item[2]), found)
-            versions = {name: line for (name, _p, _a), line in zip(found, lines)}
+            versions = {name: line for (name, _p, _a, _r), line in zip(found, lines)}
 
-    value = [{"name": name, "path": path, "version": versions.get(name, "")}
-             for name, path, _args in found]
+    value = [{"name": name, "path": path, "version": versions.get(name, ""),
+              "runnable": not reason, "reason": reason}
+             for name, path, _args, reason in found]
     _CACHE.update({"key": key, "at": now, "value": value})
     return value
 

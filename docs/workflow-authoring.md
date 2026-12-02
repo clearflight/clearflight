@@ -110,9 +110,15 @@ from the YAML alone.
 To find what to write, ask the runner:
 
 ```bash
-# Authenticated. Returns {directories: [...], tools: [{name, path, version}]}
+# Authenticated. Returns {directories: [...], tools: [{name, path, version, runnable, reason}]}
 curl -s "$CLEARFLIGHT_API/api/v1/system/tools" -H "Authorization: Bearer $TOKEN"
 ```
+
+Each entry is resolved as the **step user**, not as the service account. A tool installed under
+a `0700` home — `nvm` and `sdkman` both do this — is executable by root and invisible to the run,
+so it comes back with `runnable: false` and a `reason`. A path from that list with
+`runnable: true` is one the preflight will accept; anything else has to be installed somewhere
+the step user can reach (usually `/opt/clearflight-tools`).
 
 It probes `/opt/clearflight-tools/bin`, `/usr/local/bin`, `/usr/bin` and `/bin` (in that order),
 then `PATH`, and reports the absolute path each name would resolve to.

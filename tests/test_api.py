@@ -143,7 +143,8 @@ class TestBasics(ApiTestCase):
         self.assertTrue(any(d["path"] == "/usr/bin" for d in body["directories"]))
         for item in body["tools"]:
             self.assertTrue(item["path"].startswith("/"), item)
-            self.assertEqual(set(item), {"name", "path", "version"})
+            self.assertEqual(set(item), {"name", "path", "version", "runnable", "reason"})
+            self.assertIsInstance(item["runnable"], bool)
 
     def test_not_found_envelope(self):
         r = self.get("/api/v1/runs/abcdefabcdef")

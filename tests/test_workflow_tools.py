@@ -14,6 +14,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -147,6 +148,47 @@ class TestHelpers(unittest.TestCase):
     def test_probe_entries_carry_absolute_paths(self):
         for item in toolchain.probe():
             self.assertTrue(item["path"].startswith("/"), item)
+
+    def test_probe_prefers_a_candidate_the_step_user_can_run(self):
+        # `/root/.nvm/.../npm` is the first hit for root and unreachable for the runner; the
+        # list must not recommend a path that preflight will then refuse.
+        toolchain._CACHE.clear()
+        with mock.patch.object(toolchain, "PROBED", (("fake", ("-v",)),)), \
+                mock.patch.object(toolchain, "candidates",
+                                  return_value=["/root/x/fake", "/usr/bin/fake"]), \
+                mock.patch.object(toolchain, "check_executable",
+                                  side_effect=lambda p, u="": "" if p == "/usr/bin/fake"
+                                  else "is not executable by runner"), \
+                mock.patch.object(toolchain, "_version", return_value="1.0"):
+            items = toolchain.probe(run_user="runner")
+        self.assertEqual(items[0]["path"], "/usr/bin/fake")
+        self.assertTrue(items[0]["runnable"])
+        self.assertEqual(items[0]["reason"], "")
+
+    def test_probe_flags_a_tool_no_candidate_can_run(self):
+        toolchain._CACHE.clear()
+        with mock.patch.object(toolchain, "PROBED", (("fake", ("-v",)),)), \
+                mock.patch.object(toolchain, "candidates", return_value=["/root/x/fake"]), \
+                mock.patch.object(toolchain, "check_executable",
+                                  return_value="is not executable by runner"), \
+                mock.patch.object(toolchain, "_version", return_value=""):
+            items = toolchain.probe(run_user="runner")
+        self.assertFalse(items[0]["runnable"])
+        self.assertIn("not executable", items[0]["reason"])
+
+    def test_probe_cache_is_scoped_to_the_step_user(self):
+        # A minute of caching must not leak one user's answer to another: the same host can
+        # look different to root and to the runner.
+        toolchain._CACHE.clear()
+        with mock.patch.object(toolchain, "PROBED", (("fake", ("-v",)),)), \
+                mock.patch.object(toolchain, "candidates", return_value=["/opt/fake"]), \
+                mock.patch.object(toolchain, "check_executable",
+                                  side_effect=lambda p, u="": "" if u == "root" else "hidden"), \
+                mock.patch.object(toolchain, "_version", return_value=""):
+            as_root = toolchain.probe(run_user="root")
+            as_runner = toolchain.probe(run_user="runner")
+        self.assertTrue(as_root[0]["runnable"])
+        self.assertFalse(as_runner[0]["runnable"])
 
 
 class TestRunTime(unittest.TestCase):
