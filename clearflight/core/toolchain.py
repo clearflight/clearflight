@@ -204,7 +204,10 @@ def _version(path: str, args: Sequence[str]) -> str:
     # `java -version` writes to stderr, `node -v` to stdout; both are answers.
     for line in ((proc.stdout or "") + (proc.stderr or "")).splitlines():
         line = line.strip()
-        if line:
+        # `gradle -v` opens with a rule of dashes; a line made only of decoration is not a
+        # version, and returning it would make the probe look broken for one of the tools it
+        # exists to advertise.
+        if line and set(line) - set("-=*_ "):
             return line[:120]
     return ""
 
