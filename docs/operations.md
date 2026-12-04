@@ -190,8 +190,8 @@ UI (`#/control`, `#/users`); putting them in a file would create two sources of 
 | `CLEARFLIGHT_MODULE_DIRS` | `<root>/modules` | Custom module scan directories (comma separated; handed to ansible as `-M` on the command line for custom-module steps and playbooks — never exported as `ANSIBLE_LIBRARY`) |
 | `CLEARFLIGHT_HOST` / `CLEARFLIGHT_PORT` | `127.0.0.1` / `8899` | Listen address |
 | `CLEARFLIGHT_AUTH_TOKEN` | empty | When set, enables Bearer authentication |
-| `CLEARFLIGHT_SECRET_KEY` | `deploy/gen-keys.sh`; `<data>/secret.key` when unset | Credential encryption key (a Fernet key or any passphrase); must match across replicas |
-| `CLEARFLIGHT_CLIENT_TOKEN_KEY` | `deploy/gen-keys.sh`; `<data>/client_token.key` when unset | Signing key for application API client tokens (`cfc1.…`); independent of the credential key, must match across replicas |
+| `CLEARFLIGHT_SECRET_KEY` | `deploy/gen_keys.py`; `<data>/secret.key` when unset | Credential encryption key (a Fernet key or any passphrase); must match across replicas |
+| `CLEARFLIGHT_CLIENT_TOKEN_KEY` | `deploy/gen_keys.py`; `<data>/client_token.key` when unset | Signing key for application API client tokens (`cfc1.…`); independent of the credential key, must match across replicas |
 | `CLEARFLIGHT_TRUSTED_ROOTS` | empty | Extra file roots allowed for reads and writes (comma separated) |
 | `CLEARFLIGHT_MAX_ACTIVE_RUNS` | `8` | Concurrent run ceiling |
 | `CLEARFLIGHT_MAX_PARALLEL_STEPS` | `4` | Concurrent steps within a stage (min against the layer width after layering) |

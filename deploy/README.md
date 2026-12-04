@@ -1,7 +1,7 @@
 # Deployment
 
-Three scenarios: **a quick local trial**, **single-node production (systemd)**, and **behind a
-reverse proxy**.
+Four scenarios: **a quick local trial**, **single-node production (systemd)**, **Windows
+(trial / workstation)**, and **behind a reverse proxy**.
 
 ---
 
@@ -11,7 +11,11 @@ reverse proxy**.
 ./start.sh            # defaults to 127.0.0.1:8899
 ```
 
-`start.sh` does three things: check the dependencies, `pip install -r requirements.txt` when
+```bat
+start.bat             rem Windows: the same thing
+```
+
+`start.sh` / `start.bat` do three things: check the dependencies, `pip install -r requirements.txt` when
 something is missing, and run `python -m clearflight`. Data lands in `./var`, travelling with the
 project directory.
 
@@ -33,7 +37,7 @@ What the script does:
 | 1 | Install the system dependencies (python3 + venv, rsync, curl) |
 | 2 | rsync the code to `/opt/clearflight` (excluding `var/`, logs, `.venv`) |
 | 3 | Create the venv and install `requirements.txt` |
-| 4 | Create `/var/lib/clearflight` (0750), create the execution user `clearflight-runner`, write `/etc/clearflight/env` (0600) and generate its two keys with `deploy/gen-keys.sh` |
+| 4 | Create `/var/lib/clearflight` (0750), create the execution user `clearflight-runner`, write `/etc/clearflight/env` (0600) and generate its two keys with `deploy/gen_keys.py` |
 | 5 | Install `clearflight.service` and `enable` it |
 | 6 | Start it and poll `/api/v1/system/health` until it reports healthy |
 
@@ -65,15 +69,19 @@ After editing, `systemctl restart clearflight`.
 
 ### The two keys
 
-`install.sh` does not invent secrets inline. `deploy/gen-keys.sh` is the one place that generates
+`install.sh` does not invent secrets inline. `deploy/gen_keys.py` is the one place that generates
 them, and `--help` there explains what each is for and where it is read.
 
 ```bash
-sudo ./deploy/gen-keys.sh --help                 # what the two keys are, and what breaks
-sudo ./deploy/gen-keys.sh --write                # fill in what /etc/clearflight/env is missing
-sudo ./deploy/gen-keys.sh --write --force        # rotation: replace both values
-sudo ./deploy/gen-keys.sh --write /tmp/env.test  # a different file
+python3 deploy/gen_keys.py --help                 # what the two keys are, and what breaks
+python3 deploy/gen_keys.py --write                # fill in what /etc/clearflight/env is missing
+python3 deploy/gen_keys.py --write --force        # rotation: replace both values
+python3 deploy/gen_keys.py --write /tmp/env.test  # a different file
 ```
+
+The same script runs on Windows (`python deploy\gen_keys.py --write %ProgramData%\clearflight\env`),
+which is why it is Python: one implementation, two platforms, one set of tests. Use `--format cmd`
+or `--format powershell` when the output is going into a shell rather than an env file.
 
 `--write` is idempotent: a key that is already set and non-empty is kept, which is why
 `install.sh` can call it on every run. A key that is missing from the env file but present under
@@ -100,7 +108,34 @@ production. The HTTP interface itself needs no root.
 
 ---
 
-## 3. Behind a reverse proxy
+## 3. Windows (trial / workstation)
+
+```bat
+deploy\install.bat            rem install to %LOCALAPPDATA%\ClearFlight
+deploy\install.bat /start     rem ... and start it in this window
+```
+
+What differs from Linux, and why:
+
+| Area | On Windows |
+| --- | --- |
+| Privilege drop | **Not available.** There is no `setuid`, so `CLEARFLIGHT_DEMOTE=false` is written for you and every step runs as the account that started `start.bat`. Treat the machine as one where the workflows are allowed to run as that user |
+| Service manager | None installed. `start.bat` is the supported way to run it; use Task Scheduler ("at log on") if it must always be up. A Windows service needs NSSM or `sc create` with a wrapper |
+| Environment file | `%ProgramData%\clearflight\env`, or `%LOCALAPPDATA%\ClearFlight\env` when ProgramData is not writable. `start.bat` reads it and exports the values before starting Python, because there is no systemd `EnvironmentFile=` |
+| Execution backend | `ansible-runner` has no Windows support; `CLEARFLIGHT_BACKEND=auto` therefore falls back to the built-in module executor |
+| Code location | `robocopy` instead of `rsync`; same exclusions (`.git`, `.venv`, `var`, `logs`) |
+| Keys | `deploy\gen_keys.py` — the same file as Linux, so the idempotent/adopt/rotate contract is identical |
+
+Everything else — PostgreSQL, the API, the ledger, the workflow engine — is the same code. Point
+`CLEARFLIGHT_DB_URL` at a PostgreSQL 15+ instance; `install.bat` writes a local default and says
+so if `psql` is not on PATH.
+
+Requirements: Python 3.9+ (with the `venv` module, included in the python.org installer) and
+PostgreSQL 15+.
+
+---
+
+## 4. Behind a reverse proxy
 
 Paste `deploy/nginx.conf.example` into `http {}` (or save it as `conf.d/*.conf`) and change the
 domain.
@@ -118,7 +153,7 @@ request as the same IP.
 
 ---
 
-## 4. Upgrading
+## 5. Upgrading
 
 ```bash
 cd /path/to/clearflight-src && git pull
@@ -131,7 +166,7 @@ changing the table structure.
 
 ---
 
-## 5. Backup
+## 6. Backup
 
 **Three** things to back up:
 
@@ -157,7 +192,7 @@ life), and it can be rotated without touching the database.
 
 ---
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Look here first |
 | --- | --- |

@@ -162,13 +162,18 @@ bash start.sh                              # listens on http://127.0.0.1:8899
 #   pip3 install -r requirements.lock && bash start.sh
 ```
 
+On Windows, `start.bat` is the same entry point (`deploy\install.bat` installs to a fixed
+directory, writes the environment file and generates the keys). Windows has no `setuid`, so
+privilege drop is off and steps run as the account that started the service — see
+[`deploy/README.md`](deploy/README.md#3-windows-trial--workstation).
+
 `start.sh` is the only entry point, and re-running it is how you restart after a code change. It checks the dependencies (installing them when `pip3` may write to the active interpreter, otherwise printing the virtualenv commands), prints which execution backend it found, and serves on `127.0.0.1:8899`. If PostgreSQL is not reachable it stops with the connection string and the commands above instead of a traceback.
 
 The service creates its own schema on first start — pointing it at an empty database is the whole migration. There is no CLI and no npm build; everything is the UI and the [REST API](docs/api-reference.md).
 
 **Register the first administrator before the port is reachable from anywhere else.** Until an account exists, anonymous callers are treated as a system administrator of every application — that is what makes a fresh install configurable at all, but it also means whoever arrives first owns it. `start.sh` binds `127.0.0.1` for exactly this reason: start it, register, and only then put a reverse proxy in front. Setting `CLEARFLIGHT_AUTH_TOKEN` removes anonymous access entirely, at the cost of being API-only (a browser cannot send the header).
 
-For a long-running server, `sudo ./deploy/install.sh` does it in one shot: the role and database, code to `/opt/clearflight`, data under `/var/lib/clearflight` (0750), an unprivileged `clearflight-runner` execution user, `/etc/clearflight/env` (0600, with both keys written by [`deploy/gen-keys.sh`](deploy/gen-keys.sh)) and a systemd unit. Re-running it updates only the code; data and keys are untouched. The service binds `127.0.0.1` only — expose it through nginx; an example config with the required SSE settings is in [`deploy/nginx.conf.example`](deploy/nginx.conf.example).
+For a long-running server, `sudo ./deploy/install.sh` does it in one shot: the role and database, code to `/opt/clearflight`, data under `/var/lib/clearflight` (0750), an unprivileged `clearflight-runner` execution user, `/etc/clearflight/env` (0600, with both keys written by [`deploy/gen_keys.py`](deploy/gen_keys.py)) and a systemd unit. Re-running it updates only the code; data and keys are untouched. The service binds `127.0.0.1` only — expose it through nginx; an example config with the required SSE settings is in [`deploy/nginx.conf.example`](deploy/nginx.conf.example).
 
 
 ## Agent skills

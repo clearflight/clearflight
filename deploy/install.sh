@@ -202,11 +202,13 @@ EOF
   log "    wrote $ENV_FILE (configuration only)"
 fi
 
-# The two keys are not inlined here: `deploy/gen-keys.sh` is the one place that generates them,
+# The two keys are not inlined here: `deploy/gen_keys.py` is the one place that generates them,
 # documents what each is for, and only fills in what is missing -- so rerunning the installer
 # never rotates a key that stored credentials depend on. `--help` there explains both keys.
-PYTHON="$APP_DIR/.venv/bin/python" DATA_DIR="$DATA_DIR" \
-  "$SRC_DIR/deploy/gen-keys.sh" --write "$ENV_FILE"
+# The venv interpreter is used because it has `cryptography` (a real Fernet key rather than a
+# passphrase), and the script falls back to the standard library when it does not.
+DATA_DIR="$DATA_DIR" \
+  "$APP_DIR/.venv/bin/python" "$SRC_DIR/deploy/gen_keys.py" --write "$ENV_FILE"
 
 # ---------------------------------------------------------------- 5 systemd
 log "5/6 systemd unit"

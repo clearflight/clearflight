@@ -216,13 +216,20 @@ Encryption and token signing use **different** keys, and that is deliberate:
 | Credential key | `CLEARFLIGHT_SECRET_KEY` | `<data_dir>/secret.key` | Encrypts credential values at rest (Fernet, or PBKDF2 over a passphrase) |
 | Token key | `CLEARFLIGHT_CLIENT_TOKEN_KEY` | `<data_dir>/client_token.key` | HMAC signature of application API tokens (`cfc1.…`) |
 
-`deploy/gen-keys.sh` is the one place that produces them (a script rather than magic inside the
-installer, so the procedure can be read, repeated and audited):
+`deploy/gen_keys.py` is the one place that produces them (a script rather than magic inside the
+installer, so the procedure can be read, repeated and audited). It is Python rather than shell so
+the Windows installer runs the same code instead of a translation of it:
 
 ```bash
-sudo ./deploy/gen-keys.sh                   # print both keys, e.g. for a secret manager
-sudo ./deploy/gen-keys.sh --write           # write what /etc/clearflight/env is missing
-sudo ./deploy/gen-keys.sh --write --force   # rotation: replace both
+python3 deploy/gen_keys.py                   # print both keys, e.g. for a secret manager
+python3 deploy/gen_keys.py --write           # write what /etc/clearflight/env is missing
+python3 deploy/gen_keys.py --write --force   # rotation: replace both
+```
+
+On Windows the same file is used with `--format cmd` when the values go into a shell:
+
+```bat
+python deploy\gen_keys.py --format cmd      rem set CLEARFLIGHT_SECRET_KEY=...
 ```
 
 `--write` keeps a key that is already set (so `install.sh` can call it on every run, and a rerun

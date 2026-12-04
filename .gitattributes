@@ -1,0 +1,15 @@
+# Line endings are part of the artefact here, not a preference.
+#
+# `cmd.exe` reads a .bat with LF-only line endings badly enough to break block parsing, and a
+# CRLF shebang script is rejected by the kernel on Linux. Store each kind in its natural form so
+# a checkout on either platform produces something that runs.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.sh  text eol=lf
+*.service text eol=lf
+
+# Generated or binary, never diffed:
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
