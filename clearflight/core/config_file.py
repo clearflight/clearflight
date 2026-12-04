@@ -28,6 +28,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import yaml
 
+from . import hostenv
+
 ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_NAME = "config.yaml"
 SUPPORTED_VERSION = 1
@@ -307,13 +309,18 @@ def harden_secrets() -> List[str]:
     keys = secret_keys()
     if not keys:
         return []
+    if hostenv.IS_WINDOWS:
+        # Windows has no group/other bits -- `stat` reports 0o666 for everything -- and file
+        # protection is an ACL question that `chmod` cannot answer. Warning on the mode here
+        # would fire on every install and tell the operator to run a command that does nothing.
+        return []
 
     shown = ", ".join(keys[:4]) + (" ..." if len(keys) > 4 else "")
-    if st.st_uid != os.geteuid():
+    if st.st_uid != hostenv.geteuid():
         return [
             f"{path} contains secret values ({shown}) and is readable by group/other "
             f"(mode {mode:04o}), but it is owned by uid {st.st_uid} while this process runs "
-            f"as uid {os.geteuid()}, so it cannot tighten the mode itself. Run "
+            f"as uid {hostenv.geteuid()}, so it cannot tighten the mode itself. Run "
             f"`chmod 600 {path}` (or move those values to CLEARFLIGHT_* environment variables)."
         ]
     try:

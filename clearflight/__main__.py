@@ -34,17 +34,32 @@ def _database_help(url: str, problem: str) -> str:
 
     lines = ["clearflight: cannot start", "", problem, "", f"  {redact_url(url)}", ""]
     if url == DEFAULT_DB_URL:
-        lines += [
-            "No connection string was configured, so the default above is used. On a fresh",
-            "checkout create the role and database once, then export the URL:",
-            "",
-            "  sudo -u postgres psql -c \"CREATE ROLE clearflight LOGIN PASSWORD 'change-me'\"",
-            "  sudo -u postgres psql -c \"CREATE DATABASE clearflight OWNER clearflight\"",
-            "  export CLEARFLIGHT_DB_URL='postgresql://clearflight:change-me@127.0.0.1:5432/clearflight'",
-            "",
-            "On macOS/Homebrew drop `sudo -u postgres`. If PostgreSQL runs elsewhere, point",
-            "CLEARFLIGHT_DB_URL (or database.url in config.yaml) at it instead.",
-        ]
+        from .core import hostenv
+
+        if hostenv.IS_WINDOWS:
+            lines += [
+                "No connection string was configured, so the default above is used. Create the",
+                "role and database once in psql, then set CLEARFLIGHT_DB_URL in the environment",
+                "file that start.bat reads (%ProgramData%\\clearflight\\env):",
+                "",
+                "  CREATE ROLE clearflight LOGIN PASSWORD 'change-me';",
+                "  CREATE DATABASE clearflight OWNER clearflight;",
+                "",
+                "Then point the URL at it:",
+                "  CLEARFLIGHT_DB_URL=postgresql://clearflight:change-me@127.0.0.1:5432/clearflight",
+            ]
+        else:
+            lines += [
+                "No connection string was configured, so the default above is used. On a fresh",
+                "checkout create the role and database once, then export the URL:",
+                "",
+                "  sudo -u postgres psql -c \"CREATE ROLE clearflight LOGIN PASSWORD 'change-me'\"",
+                "  sudo -u postgres psql -c \"CREATE DATABASE clearflight OWNER clearflight\"",
+                "  export CLEARFLIGHT_DB_URL='postgresql://clearflight:change-me@127.0.0.1:5432/clearflight'",
+                "",
+                "On macOS/Homebrew drop `sudo -u postgres`. If PostgreSQL runs elsewhere, point",
+                "CLEARFLIGHT_DB_URL (or database.url in config.yaml) at it instead.",
+            ]
     else:
         lines += [
             "That URL is configured but PostgreSQL refused it. Check that the server is",

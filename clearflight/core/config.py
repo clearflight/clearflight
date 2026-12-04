@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import List
 
 from . import config_file as cf
+from . import hostenv
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 WEB_DIR = ROOT / "web"
@@ -394,9 +395,11 @@ class Settings:
         (required for setuid/useradd).
 
         A non-root start cannot drop privileges, so it keeps the current identity
-        (already non-root, hence safe).
+        (already non-root, hence safe). Windows has no equivalent and always answers False --
+        `os.geteuid` does not exist there, and steps run as the account that started the
+        service (see `install.bat`, which says so before it installs anything).
         """
-        return self.demote and os.geteuid() == 0
+        return self.demote and hostenv.can_demote()
 
     @property
     def effective_run_user(self) -> str:

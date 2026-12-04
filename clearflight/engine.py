@@ -18,9 +18,7 @@ from __future__ import annotations
 import concurrent.futures as futures
 import json
 import os
-import pwd
 import random
-import shutil
 import threading
 import time
 import traceback
@@ -36,7 +34,7 @@ from . import backend_ansible, backend_local, events, logstore, redact, script_c
 from .backend_local import ExecContext, ModuleResult
 from .core.config import Settings, get_settings
 from .core.logging import bind, get_logger, unbind
-from .core import toolchain
+from .core import hostenv, toolchain
 from . import modules
 from .core.metrics import gauge, incr, observe
 from .core.security import PathPolicy, SecurityError
@@ -515,9 +513,13 @@ class Engine:
             return "", ""
         user = self.settings.effective_run_user
         try:
+            import pwd  # POSIX only; unreachable on Windows because demote_enabled is False
+
             pwd.getpwnam(user)  # ensure_run_user should have created it at startup; read-only check
         except KeyError:
             _log.warning("Privilege-drop user %s not found, keeping the current identity", user)
+            return "", ""
+        except ImportError:  # pragma: no cover - Windows
             return "", ""
         group = (self.settings.run_group or "").strip()
         return user, group
@@ -526,8 +528,8 @@ class Engine:
         """chown the run-level directories to the privilege-drop user; failure does not block
         (falls back to root-readable)."""
         try:
-            shutil.chown(str(path), user=self._run_user or None,
-                         group=self._run_group or None)
+            hostenv.chown(path, user=self._run_user or None,
+                          group=self._run_group or None)
         except (OSError, LookupError) as exc:
             _log.warning("chown %s -> %s failed: %s", path, self._run_user, exc)
 

@@ -32,6 +32,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from . import hostenv
+
 #: A tool name becomes `{{ tools.<name> }}`. Lowercase and underscore only: Jinja parses
 #: `tools.my-tool` as a subtraction, so a dashed name would only work as `tools['my-tool']` --
 #: a trap nobody discovers until their first run fails.
@@ -140,7 +142,7 @@ def check_executable(path: str, run_user: str = "") -> str:
         return "is a directory, not an executable"
     if not os.path.isfile(path):
         return "is not a regular file"
-    if run_user and os.geteuid() == 0 and shutil.which("runuser"):
+    if run_user and hostenv.can_demote() and shutil.which("runuser"):
         try:
             proc = subprocess.run(["runuser", "-u", run_user, "--", "test", "-x", path],
                                   capture_output=True, timeout=10)
@@ -193,10 +195,12 @@ def candidates(name: str) -> List[str]:
     first that the step user may actually run instead of advertising a path preflight rejects.
     """
     found: List[str] = []
-    for directory in SEARCH_DIRS:
+    for directory in (SEARCH_DIRS if hostenv.IS_POSIX else ()):
         candidate = os.path.join(directory, name)
         if os.path.isfile(candidate) and os.access(candidate, os.X_OK) and candidate not in found:
             found.append(candidate)
+    # `shutil.which` honours PATHEXT on Windows, where `npm` is `npm.cmd` -- the fixed
+    # /opt, /usr/local, /usr/bin list above is a POSIX convention and would find nothing.
     on_path = shutil.which(name)
     if on_path and on_path not in found:
         found.append(on_path)
@@ -275,4 +279,5 @@ def probe(with_versions: bool = False, run_user: str = "") -> List[Dict[str, Any
 
 def search_dirs() -> List[Dict[str, Any]]:
     """The directories `probe()` checks, and whether each exists on this host."""
-    return [{"path": d, "exists": os.path.isdir(d)} for d in SEARCH_DIRS]
+    return [{"path": d, "exists": os.path.isdir(d)}
+            for d in (SEARCH_DIRS if hostenv.IS_POSIX else ())]

@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import redact
+from .core import hostenv
 from .core.config import Settings
 from .core.logging import get_logger
 from .schema import Stage, Step, Workflow
@@ -87,8 +88,8 @@ class Bundle:
         _write(self.credentials_file, self.credentials, _SECRET_MODE)
         if self.owner and self.owner[0]:
             try:
-                shutil.chown(str(self.credentials_file), user=self.owner[0],
-                             group=self.owner[1] or None)
+                hostenv.chown(self.credentials_file, user=self.owner[0],
+                              group=self.owner[1] or None)
             except (OSError, LookupError):
                 pass
 
@@ -232,7 +233,7 @@ def publish(*, settings: Settings, run_id: str, workflow: Optional[Workflow], st
             if path is None:
                 continue
             try:
-                shutil.chown(str(path), user=owner[0], group=owner[1] or None)
+                hostenv.chown(path, user=owner[0], group=owner[1] or None)
             except (OSError, LookupError):
                 pass
 

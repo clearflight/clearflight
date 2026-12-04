@@ -8,11 +8,16 @@ do not write sudoers, and we clean up legacy auto-written entries).
 from __future__ import annotations
 
 import os
-import pwd
 import shutil
 import subprocess
 from typing import Optional, Tuple
 
+try:                        # POSIX only: Windows has no account database to read
+    import pwd
+except ImportError:         # pragma: no cover - exercised on Windows
+    pwd = None  # type: ignore assignment
+
+from . import hostenv
 from .config import Settings, get_settings
 from .logging import get_logger
 
@@ -29,6 +34,11 @@ def ensure_run_user(settings: Optional[Settings] = None) -> Tuple[Optional[int],
     overwriting existing sudoers.
     """
     settings = settings or get_settings()
+    if hostenv.IS_WINDOWS or pwd is None:
+        # Not a degraded path: there is no second identity to switch to, and pretending
+        # otherwise would fail at the first step with an opaque OSError.
+        _log.info("Windows: privilege drop is not available, steps run as the service account")
+        return None, None
     if not settings.demote_enabled:
         return None, None
 
@@ -47,7 +57,7 @@ def ensure_run_user(settings: Optional[Settings] = None) -> Tuple[Optional[int],
 
     # Belt and suspenders: a non-root process cannot create system users (already ruled
     # out by demote_enabled, kept for clarity)
-    if os.geteuid() != 0:
+    if not hostenv.is_root():
         _log.warning("Started as non-root, cannot create run user %s, "
                      "privilege drop disabled", name)
         return None, None
@@ -81,7 +91,7 @@ def _sync_sudo(name: str, settings: Settings) -> None:
     - configure_sudo=false -> remove the template entry written by earlier versions
       (sudo escalation fully forbidden)
     """
-    if os.geteuid() != 0:
+    if not hostenv.is_root():
         return
     path = os.path.join(SUDOERS_DIR, name)
     template = f"{name} ALL=(ALL) NOPASSWD: ALL"
