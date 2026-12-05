@@ -133,8 +133,10 @@ class RunAuditTest(unittest.TestCase):
     # ------------------------------------------------------------ query
 
     def test_orders_newest_first_and_scopes_to_the_run(self):
-        a = self._create()
-        b = self._create()
+        # Park them on a gate: cancel() refuses a run that already reached a terminal status,
+        # and a plain two-step workflow often finishes before the assertion (it did on CI).
+        a = self._create(workflow="audit-gate")
+        b = self._create(workflow="audit-gate")
         svc().cancel(a, actor="dave")
         self.assertEqual(self._actions(a)[0], "run.cancel")   # newest first
         self.assertIn("run.create", self._actions(a))
