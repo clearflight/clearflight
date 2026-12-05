@@ -72,6 +72,7 @@ stages:
         module: command
         args: { cmd: "echo auto" }
         trigger: auto
+        needs: [first]
 """
 
 
