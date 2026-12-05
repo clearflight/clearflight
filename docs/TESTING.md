@@ -567,7 +567,7 @@ Manual input gate coverage (`tests/test_step_inputs.py` 26 + `tests/test_inputs_
 **schema validation** (field / default / pattern / choice / duplicate key rejection), **`coerce_input_value`
 type normalisation** (numbers keeping int, bool spellings, choice allow-lists), **DAO isolation** (same key
 in different steps stored separately, resubmission overwriting in place, `flat()` excluding input rows),
-**the engine gate** (a step with inputs blocking even under `auto_approve_manual=True`, submission
+**the engine gate** (a step with inputs blocking even when its trigger is `auto`, submission
 releasing it, downstream `{{ inputs[...] }}` references, `trigger` rejected), and **the HTTP API**
 (`input-forms` / single-step spec / submit / 400 envelope on validation / 404 for an unknown step).
 

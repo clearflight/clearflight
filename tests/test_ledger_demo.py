@@ -147,7 +147,7 @@ class DemoRunTest(unittest.TestCase):
         Engine(settings=SETTINGS, repos=repos())
         wf = load_workflow_file(write_workflow(WORKFLOW, name="ledger-demo-ci"))
         engine = Engine(settings=SETTINGS, repos=repos())
-        cls.run_id = engine.submit(wf, application_id=cls.app, auto_approve_manual=False,
+        cls.run_id = engine.submit(wf, application_id=cls.app,
                                    actor="release-bot")
 
         wait_until(lambda: cls._step_status("release_approval") == "manual", timeout=30)

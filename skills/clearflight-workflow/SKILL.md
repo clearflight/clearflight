@@ -248,10 +248,10 @@ applies (or it is off), `blocked: true` means a release would now be refused wit
 
 ## Rules that bite
 
-- **A manual gate is `trigger: manual` on a step.** A human-sounding name is not a gate; policy
-  rules look at the trigger. The engine treats an undeclared trigger as manual for backward
-  compatibility, but auto-approves it unless the caller disables `auto_approve_manual` (the web UI
-  does); write it explicitly so the intent survives.
+- **A manual gate is `trigger: manual` on a step (or on the workflow).** A human-sounding name is
+  not a gate; policy rules look at the trigger. A declared gate waits on every entry point — Web UI,
+  API, client token, release, schedule, CLI — and nothing in the request can skip it. A step that
+  declares nothing runs automatically, so write the gate explicitly where you want one.
 - **`vars` are strings when interpolated.** `version: 1.4` loses the trailing zero; quote it.
 - **YAML 1.1 booleans.** A bare `on:` key is parsed as `true` — ClearFlight uses `on_failure`, and
   the release/run trigger lives on the component, not in the workflow.

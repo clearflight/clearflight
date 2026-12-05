@@ -19,7 +19,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from ..schema import Step, Workflow
+from ..schema import Step, Workflow, resolve_trigger
 
 #: Supported rule types. Update `lint_rules` and the docs when adding a new type.
 RULE_TYPES = (
@@ -137,14 +137,12 @@ def _step_trigger(step: Step, wf: Workflow) -> str:
     """Trigger as seen by a rule: **an explicit declaration wins, an undeclared one counts as
     auto**.
 
-    Deliberately different from the engine: the engine falls back to manual for "undeclared"
-    (for backward compatibility, and it only runs automatically together with
-    `auto_approve_manual`). But in governance semantics "not written" does not mean "someone
-    approves it" -- copying the engine would make `require_step(trigger=manual)` true for every
-    step, which is the same as having no such rule. A rule must be able to demand "an explicit
-    human approval gate".
+    Shares `schema.resolve_trigger` with the engine, so "policy says this is a gate" and "the
+    engine will stop here" are the same answer. Before, the engine read an absent trigger as
+    manual (compensated by an auto-approve flag), which made `require_step(trigger=manual)`
+    satisfiable by a declaration the run would skip.
     """
-    return step.trigger or wf.trigger or "auto"
+    return resolve_trigger(step.trigger, wf.trigger)
 
 
 def _all_steps(wf: Workflow) -> Iterable[Tuple[str, Step]]:

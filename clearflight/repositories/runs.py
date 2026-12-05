@@ -99,19 +99,22 @@ class RunRepository:
     def create(self, run_id: str, workflow: str, workflow_path: str, params: Dict[str, Any],
                backend: str, request_id: str = "", application_id: str = "default",
                workflow_rev: str = "", workflow_sha256: str = "",
-               auto_approve: bool = True, actor: str = "", actor_id: str = "",
+               actor: str = "", actor_id: str = "",
                actor_source: str = "") -> None:
-        """Create a run. The actor triple is immutable once the run starts."""
+        """Create a run. The actor triple is immutable once the run starts.
+
+        `auto_approve` stays in the table for historical rows (runs created before approval
+        became a workflow declaration); new rows are written with 1 and nothing reads it.
+        """
         with self.pool.transaction() as conn:
             conn.execute(
                 "INSERT INTO runs(id, application_id, workflow, workflow_path, status, backend,"
                 " params_json, created_at, message, request_id, workflow_rev, workflow_sha256,"
                 " auto_approve, actor, actor_id, actor_source)"
-                " VALUES(%s,%s,%s,%s,'pending',%s,%s,%s,'',%s,%s,%s,%s,%s,%s,%s)",
+                " VALUES(%s,%s,%s,%s,'pending',%s,%s,%s,'',%s,%s,%s,1,%s,%s,%s)",
                 (run_id, application_id, workflow, workflow_path, backend,
                  _json(params or {}), _now(), request_id,
                  workflow_rev or "", workflow_sha256 or "",
-                 1 if auto_approve else 0,
                  actor or "", actor_id or "", actor_source or ""),
             )
 

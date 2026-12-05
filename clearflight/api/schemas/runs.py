@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .common import AuditOut
 
@@ -17,10 +17,22 @@ class RunCreateIn(BaseModel):
     workflow_path: str = Field("", description="Workflow file path (either this or workflow)")
     params: Dict[str, Any] = Field(default_factory=dict)
     backend: Optional[str] = Field(None, description="ansible / local / auto")
-    auto_approve_manual: bool = Field(
-        True, description="When true, steps with trigger=manual still run automatically "
-        "(the default for API/CLI/tests); when false they wait for an explicit trigger "
-        "(used by the Web UI)")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_auto_approve(cls, data: Any) -> Any:
+        """Reject the removed `auto_approve_manual` with an explanation instead of pydantic's
+        "extra inputs are not permitted".
+
+        Approval is a property of the workflow, not of the submission: a caller that could
+        switch it off would be approving its own gate.
+        """
+        if isinstance(data, dict) and "auto_approve_manual" in data:
+            raise ValueError(
+                "auto_approve_manual has been removed: approval is declared in the workflow. "
+                "Write `trigger: manual` on the step (or at workflow level) and release it "
+                "explicitly; a submission cannot skip a declared gate.")
+        return data
 
     @field_validator("backend")
     @classmethod

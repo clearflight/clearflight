@@ -86,8 +86,7 @@ class TestGateDoesNotHoldAWorker(unittest.TestCase):
 
     def test_parked_gate_releases_the_only_worker(self):
         engine = Engine(settings=SETTINGS, repos=repos(), max_workers=1)
-        gated = engine.submit(load_workflow_file(write_workflow(GATE_WF, name="sched-gate")),
-                              auto_approve_manual=False)
+        gated = engine.submit(load_workflow_file(write_workflow(GATE_WF, name="sched-gate")))
         self.addCleanup(lambda: repos().runs.delete(gated))
         wait_until(lambda: _step_status(gated, "gate") == "manual", timeout=20)
 
@@ -116,8 +115,7 @@ class TestGateDeadlineIsAScan(unittest.TestCase):
         engine.start_scheduler(tick_seconds=0.2)
         self.addCleanup(lambda: engine.scheduler.stop())
 
-        rid = engine.submit(load_workflow_file(write_workflow(GATE_WF, name="sched-expiry")),
-                            auto_approve_manual=False)
+        rid = engine.submit(load_workflow_file(write_workflow(GATE_WF, name="sched-expiry")))
         self.addCleanup(lambda: repos().runs.delete(rid))
 
         # Nothing drives this run except the scheduler's tick, so an expiry that happens at all

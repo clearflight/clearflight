@@ -1419,7 +1419,6 @@ export async function openRelease(comp) {
     env: envOf(defaultPipe),
     version: comp.next_version || comp.default_version || '0.1.0',
     backend: '',
-    holdManual: false,
   };
   let versionTouched = false;
 
@@ -1774,14 +1773,6 @@ export async function openRelease(comp) {
           h('option', { value: '', selected: true }, t('Use server default')),
           h('option', { value: 'ansible' }, 'ansible-runner'),
           h('option', { value: 'local' }, t('Built-in executor')))),
-      h('label.field',
-        h('div.row',
-          h('input.checkbox', {
-            type: 'checkbox',
-            onchange: (e) => { form.holdManual = e.target.checked; },
-          }),
-          h('span.field__label', t('Also pause manual steps (except approval gates) for approval'),
-            FieldHint(t('Unchecked: manual steps without inputs pass automatically; steps with inputs always pause.'))))),
       err),
     actions: [
       { label: t('Cancel'), onClick: ({ close }) => close() },
@@ -1816,7 +1807,6 @@ export async function openRelease(comp) {
               env: form.env,
               params: got.params,
               backend: form.backend || null,
-              auto_approve_manual: !form.holdManual,
             });
             toast(t('{p0} {p1} → {p2} started', { p0: rel.component, p1: rel.version, p2: rel.env }), { title: t('Release created'), kind: 'success' });
             close();

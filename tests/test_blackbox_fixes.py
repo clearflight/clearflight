@@ -262,7 +262,7 @@ class TestApprovalGateTimeout(_Base):
 
         engine = Engine(settings=SETTINGS, repos=repos())
         wf = load_workflow_file(write_workflow(GATE_WF, name="bb-gate"))
-        rid = engine.submit(wf, {}, application_id="default", auto_approve_manual=False)
+        rid = engine.submit(wf, {}, application_id="default")
         self.addCleanup(lambda: repos().runs.delete(rid))
 
         wait_until(lambda: not engine.is_active(rid), timeout=20)

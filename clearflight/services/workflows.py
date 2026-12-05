@@ -95,9 +95,8 @@ class WorkflowService:
                       repos: Optional[Any] = None) -> Dict[str, Any]:
         """Validate a piece of YAML text (without writing it to disk).
 
-        `application_id` enables the app-scoped warnings: a `roles:` entry that the
-        application does not define, or a `roles:` on a step that is not a manual gate (so the
-        declaration can never take effect).
+        `application_id` enables the app-scoped warning: a `roles:` entry that the
+        application does not define (only administrators can pass such a gate).
         """
         try:
             raw = yaml.safe_load(text or "")
@@ -130,11 +129,6 @@ class WorkflowService:
             for st in stage.steps:
                 if not st.roles:
                     continue
-                effective = st.trigger or wf.trigger or "manual"
-                if effective != "manual" and not st.inputs:
-                    out.append(
-                        f"{stage.name}/{st.name}: roles {st.roles} has no effect because the "
-                        f"step is not a manual gate (trigger={effective or 'auto'})")
                 if defined:
                     unknown = [r for r in st.roles if r not in defined]
                     if unknown:

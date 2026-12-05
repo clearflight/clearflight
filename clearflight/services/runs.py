@@ -56,7 +56,6 @@ class RunService:
     def create(self, workflow: str, params: Optional[Dict[str, Any]] = None,
                workflow_path: str = "",                backend: Optional[str] = None,
                actor: str = "", request_id: str = "",
-               auto_approve_manual: bool = True,
                application_id: str = "",
                actor_id: str = "", actor_source: str = "") -> Dict[str, Any]:
         # application_id defaults to an empty string (not "default"), so that the
@@ -74,14 +73,12 @@ class RunService:
         self.quota.check_queue(max(active - self.settings.max_active_runs, 0))
 
         engine = get_engine()
-        # auto_approve_manual defaults to True: manual steps still run automatically under the
-        # API/CLI/tests, keeping backward compatibility; the Web UI passes False explicitly so
-        # manual gates really wait for a trigger. A step that declares `roles` always waits for
-        # a person regardless of this flag -- that decision lives in the engine at the gate
-        # itself (engine._run_step), where the step's own declaration is visible.
+        # Approval is declared in the workflow, not chosen per submission: `trigger: manual`
+        # / `inputs` / `roles` gate on every entry point, and nothing the caller sends can
+        # skip them. The decision lives in the engine at the gate itself, next to the step's
+        # own declaration.
         run_id = engine.submit(
             wf, params, request_id=request_id,
-            auto_approve_manual=auto_approve_manual,
             application_id=application_id,
             # Snapshot: pin "which yml this run executes" inside the run directory, so later
             # source changes cannot affect it

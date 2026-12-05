@@ -137,7 +137,6 @@ def create_release(
             actor_id=p.user_id,
             actor_source=p.source,
             request_id=getattr(request.state, "request_id", ""),
-            auto_approve_manual=payload.auto_approve_manual,
         )
     except AppError:
         raise

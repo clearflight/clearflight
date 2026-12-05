@@ -46,7 +46,7 @@ from .repositories import Repositories, get_repositories
 from .repositories.contexts import BUILTIN_KEYS, input_slot
 from .schema import (InputValidationError, Stage, Step, Workflow,
                      artifact_entries, find_step, find_step_by_name,
-                     validate_input_values)
+                     resolve_trigger, validate_input_values)
 from .services.credentials import CredentialService, Resolved
 
 TERMINAL = {"success", "failed", "skipped", "canceled", "timed_out"}
@@ -476,8 +476,8 @@ class Engine:
         # run_id -> renamed ctx names already warned about (`ctx.env`), so a workflow that
         # uses the old name in 40 steps produces one line, not 40
         self._renamed_warned: Dict[str, Set[str]] = {}
-        # run-level flags (kept per run_id): auto_approve_manual controls whether
-        # manual steps are approved automatically
+        # run-level flags (kept per run_id): the workflow's declared trigger, read at submit
+        # so every step resolves `trigger:` against the same snapshot
         self._run_flags: Dict[str, Dict[str, Any]] = {}
         # key set of this run's "input variables": built-ins + wf.vars + launch params.
         # A step's register / ansible_facts may not overwrite them — inputs are facts
@@ -570,16 +570,15 @@ class Engine:
         return "ansible" if backend_ansible.available() else "local"
 
     def submit(self, wf: Workflow, params: Optional[Dict[str, Any]] = None,
-               request_id: str = "", auto_approve_manual: bool = True,
+               request_id: str = "",
                application_id: str = "default", workflow_rev: str = "",
                snapshot_text: Optional[str] = None, actor: str = "",
                actor_id: str = "", actor_source: str = "",
                backend: str = "") -> str:
         """Submit a run asynchronously, returning run_id.
 
-        auto_approve_manual: when True, steps with trigger=manual still run automatically
-        (the default for API/CLI/tests, keeping backward compatibility); when False,
-        manual steps pause and wait for an explicit trigger (used by the Web UI).
+        Approval is not a per-run switch: a step that writes `trigger: manual` (or declares
+        `inputs` / `roles`) waits for a person no matter which channel submitted the run.
 
         snapshot_text: the raw yml this run uses (read from wf.path when omitted). It is
         persisted as run_dir/workflow.yml, and "look back at this run's definition" always
@@ -618,7 +617,6 @@ class Engine:
                                    application_id=app_id,
                                    workflow_rev=workflow_rev or "",
                                    workflow_sha256=sha,
-                                   auto_approve=auto_approve_manual,
                                    actor=actor, actor_id=actor_id,
                                    actor_source=actor_source)
         # Event delivery is filtered by application (Phase-3 review issue 5): events carry
@@ -634,12 +632,11 @@ class Engine:
 
     def run_sync(self, wf: Workflow, params: Optional[Dict[str, Any]] = None,
                  on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
-                 auto_approve_manual: bool = True,
                  application_id: str = "default", workflow_rev: str = "",
                  snapshot_text: Optional[str] = None, actor: str = "",
                  actor_id: str = "", actor_source: str = "") -> Dict[str, Any]:
-        """Synchronous execution (used by the CLI). See submit for auto_approve_manual and
-        the actor triple."""
+        """Synchronous execution (used by the CLI). Returns when the run either finishes or
+        parks on an approval gate; see `submit` for the actor triple."""
         run_id = uuid.uuid4().hex[:12]
         cancel = threading.Event()
         with self._lock:
@@ -650,7 +647,6 @@ class Engine:
                                application_id=application_id or "default",
                                workflow_rev=workflow_rev or "",
                                workflow_sha256=sha,
-                               auto_approve=auto_approve_manual,
                                actor=actor, actor_id=actor_id,
                                actor_source=actor_source)
         events.bind_run(run_id, application_id or "default")
@@ -683,23 +679,17 @@ class Engine:
         return write_snapshot(self.settings, run_id, text)
 
     def submit_rerun(self, wf: Workflow, run_id: str, stage: str, step: str,
-                     params: Optional[Dict[str, Any]] = None,
-                     auto_approve_manual: Optional[bool] = None) -> bool:
+                     params: Optional[Dict[str, Any]] = None) -> bool:
         """Rerun one step inside the original run (resetting downstream). False if running.
 
         Difference from `submit`: no new run, no workspace rebuild; only the target and its
         downstream are reset to pending and run again, all other stage / step results are
         kept as they are.
 
-        auto_approve_manual: manual gates keep the semantics of the original submission
-        (read from the run record). The rerun waits the way the first run waited —
-        otherwise "cancel -> rerun" would silently release a step waiting for approval
-        (Phase-1 review issue 1).
+        A rerun must earn its approval again: approvals are cleared and every gate in the hit
+        set is recomputed from the workflow's declarations, so "cancel -> rerun" cannot
+        silently release a step that is waiting for a person.
         """
-        if auto_approve_manual is None:
-            # runs.auto_approve is NOT NULL DEFAULT 1, so every run has a value
-            auto_approve_manual = bool(
-                (self.repos.runs.get(run_id) or {}).get("auto_approve"))
         with self._lock:
             if run_id in self._cancels:      # dedupe: a running run accepts no rerun
                 return False
@@ -731,8 +721,7 @@ class Engine:
                                # previous attempt describe *that* attempt. Leaving them set makes
                                # the scheduler stop the new one on its first tick.
                                cancel_requested=0, timed_out=0)
-        self.pool.submit(self._safe_rerun, run_id, wf, params or {}, cancel, stage, step,
-                         auto_approve_manual)
+        self.pool.submit(self._safe_rerun, run_id, wf, params or {}, cancel, stage, step)
         return True
 
     def cancel(self, run_id: str) -> bool:
@@ -1211,10 +1200,7 @@ class Engine:
             cancel.set()
         self._run_workflows[run_id] = wf
         if run_id not in self._run_flags:
-            self._run_flags[run_id] = {
-                "auto_approve_manual": bool(run.get("auto_approve", 1)),
-                "wf_trigger": wf.trigger,
-            }
+            self._run_flags[run_id] = {"wf_trigger": wf.trigger}
         if run_id not in self._ctx_views:
             view = self.repos.contexts.tree(run_id)
             for key in ("vars", "env", "stages", "steps", "inputs"):
@@ -1267,10 +1253,7 @@ class Engine:
 
         self._ensure_seq(run_id)
         self._run_workflows[run_id] = wf
-        self._run_flags.setdefault(run_id, {
-            "auto_approve_manual": bool(run.get("auto_approve", 1)),
-            "wf_trigger": wf.trigger,
-        })
+        self._run_flags.setdefault(run_id, {"wf_trigger": wf.trigger})
 
         # `started_at` is set once and read back later: it is the origin of the `now` built-in
         # (a rerun reproduces the original execution time), so re-preparing must not move it.
@@ -1844,8 +1827,7 @@ class Engine:
     # ------------------------------------------------------------ rerun
 
     def _safe_rerun(self, run_id: str, wf: Workflow, params: Dict[str, Any],
-                    cancel: threading.Event, stage: str, step: str,
-                    auto_approve_manual: bool = True) -> None:
+                    cancel: threading.Event, stage: str, step: str) -> None:
         """Thread-pool wrapper for reruns: exception backstop + memory cleanup.
 
         Holds the run's advance lock for the whole rerun. Without it a `_drive` loop started by
@@ -1856,7 +1838,7 @@ class Engine:
         lock = self._advance_lock_for(run_id)
         lock.acquire()
         try:
-            self._rerun(run_id, wf, params, cancel, stage, step, auto_approve_manual)
+            self._rerun(run_id, wf, params, cancel, stage, step)
         except Exception as exc:
             _log.exception("rerun error in run %s", run_id)
             logstore.append(run_id, "error",
@@ -1874,8 +1856,7 @@ class Engine:
             unbind(tokens)
 
     def _rerun(self, run_id: str, wf: Workflow, params: Dict[str, Any],
-               cancel: threading.Event, stage_name: str, step_name: str,
-               auto_approve_manual: bool = True) -> None:
+               cancel: threading.Event, stage_name: str, step_name: str) -> None:
         """Rerun a step: reset the target and its downstream to pending, then run them
         in dependency order.
 
@@ -1891,12 +1872,9 @@ class Engine:
         - **Sequence numbers**: `_seed_seq` gives new context rows a seq above all old rows
         """
         started = time.time()
-        # Run-level flags: manual gates keep the semantics of the original submission
-        # (otherwise _run_step takes the default auto_approve_manual=True and silently
-        # releases a step waiting for approval during the rerun)
-        self._run_flags[run_id] = {
-            "auto_approve_manual": auto_approve_manual, "wf_trigger": wf.trigger,
-        }
+        # Run-level flags: the workflow trigger comes from the same snapshot the rerun uses.
+        # Gates are recomputed from declarations, not from how the original run was submitted.
+        self._run_flags[run_id] = {"wf_trigger": wf.trigger}
         # inputs must also be submittable during a rerun (submit_inputs relies on this)
         self._run_workflows[run_id] = wf
         settings = self.settings
@@ -2684,32 +2662,30 @@ class Engine:
         self._emit_step(run_id, stage_id, step_id)
 
         # ---- manual trigger / manual input gate ----
-        # Trigger resolution: step.trigger -> workflow.trigger -> default manual (manual wins).
-        # With the run-level auto_approve_manual=True (default for API/CLI/tests) manual
-        # behaves like auto and does not block; otherwise the step is marked manual and blocks
-        # until explicitly triggered, then continues.
-        #
-        # Steps declaring `roles` always block: the declaration is "a person must approve
-        # this", so the historical auto-approve default must not apply to *this* gate — but
-        # only to this gate. A sibling step without `roles` in the same run keeps the caller's
-        # flag untouched (DEF-026).
+        # Trigger resolution: step.trigger -> workflow.trigger -> auto, through the same
+        # function the policy evaluator uses (`schema.resolve_trigger`). Only a **written**
+        # `manual` is an approval gate: writing nothing means the step runs. There is no
+        # per-run switch to skip a declared gate -- "the token that submitted the run approves
+        # it" is not an approval, the same reason `roles` has always blocked (3.4.2).
         #
         # Steps declaring `inputs` follow "fill in the form" semantics: they must go through
         # submit_inputs(), and the submitted values are both persisted and injected into this
-        # step's template context (`{{ inputs.<step>.<key> }}`), so such steps are **not
-        # skipped** either when auto_approve_manual=True — otherwise they get no values.
+        # step's template context (`{{ inputs.<step>.<key> }}`).
         flags = self._run_flags.get(run_id, {})
-        wf_trigger = flags.get("wf_trigger")
-        effective_trigger = step.trigger or (wf_trigger or "manual")
+        effective_trigger = resolve_trigger(step.trigger, flags.get("wf_trigger"))
         needs_input = bool(step.inputs)
         role_gate = bool(step.roles)
-        gate_required = (effective_trigger == "manual" or needs_input) and (
-            needs_input or role_gate or not flags.get("auto_approve_manual", True))
+        approval = self.repos.steps.get(step_id) or {}
+        # A step already parked before an upgrade stays parked: the new "undeclared is auto"
+        # default must not release a run that was genuinely waiting for a person. One
+        # primary-key read per step -- the same row `steps.create` just looked up by
+        # (stage_id, name) -- buys that across a rolling upgrade.
+        gate_required = (needs_input or role_gate or effective_trigger == "manual"
+                         or approval.get("status") == "manual")
         if gate_required:
             # The approval is a row, not an Event. An Event cannot be set by another instance,
             # does not survive a restart, and forces a thread to sit and wait on it -- which is
             # exactly what this release removes.
-            approval = self.repos.steps.get(step_id) or {}
             if not approval.get("approved_at"):
                 wait_msg = ("Waiting for manual input submission (step declares inputs)"
                             if needs_input else "Waiting for manual trigger (trigger=manual)")

@@ -38,6 +38,24 @@ from the credential key on purpose (see `docs/credentials.md`). Nothing breaks o
   instance. Otherwise each process signs with its own key and tokens fail across instances; the
   handshake reports `settings.client_token_key_source = generated` when that is the case.
 
+### Approval is a workflow declaration now
+
+`auto_approve_manual` is gone. It was a per-submission switch that let an API call, a one-click
+release or a schedule skip every `trigger: manual` step, which made a policy rule like
+`require_step(trigger: manual)` true on paper while the run went straight through.
+
+- **Nothing written means auto.** A step without `trigger` runs; it is no longer an implicit gate.
+  If a workflow relied on the old "undeclared = manual" default with the UI checkbox ticked, write
+  `trigger: manual` where the gate should be.
+- **A written `trigger: manual` waits on every entry point**, and no request field can skip it.
+  `inputs` and `roles` already behaved that way.
+- **Requests that still send `auto_approve_manual` get 422** with an explanation, instead of being
+  silently ignored. Remove the field from scripts.
+- **Runs already parked are not released by the upgrade.** A step in `manual` stays parked until
+  someone releases it; only newly reached steps use the new resolution.
+- **A rerun earns its approval again** and recomputes gates from the same snapshot, so a rerun of a
+  legacy run whose steps never declared a trigger will now run through.
+
 ## How an upgrade runs
 
 `deploy/install.sh` is the upgrade, not only the first install: it refreshes the code and the

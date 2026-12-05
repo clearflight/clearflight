@@ -98,16 +98,15 @@ class InputsApiCase(unittest.TestCase):
 
     # ------------------------------------------------------------ helpers
 
-    def _start(self, auto_approve: bool = True) -> str:
+    def _start(self) -> str:
         """Start a run and return its run_id.
 
-        A step with inputs is gated even when auto_approve=True, so the default True here
-        lets the record step in the middle run without a manual trigger.
+        A step with inputs always gates; the other steps in this fixture declare nothing and
+        therefore run without a manual trigger.
         """
         r = self.client.post("/api/v1/runs", json={
             "workflow": "inputs-api",
             "params": {},
-            "auto_approve_manual": auto_approve,
         })
         self.assertIn(r.status_code, (200, 201), r.text)
         rid = r.json()["id"]

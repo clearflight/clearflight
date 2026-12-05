@@ -467,7 +467,7 @@ class TestStepLevelReports(unittest.TestCase):
         wf = load_workflow_file(write_workflow(STEP_REPORT_WF, name="rpt-step-early"))
         engine = Engine(backend="local", settings=SETTINGS, repos=repos())
         try:
-            run_id = engine.submit(wf, auto_approve_manual=False)
+            run_id = engine.submit(wf)
             rows = {}
             for _ in range(150):
                 rows = repos().step_reports.list_by_run(run_id)

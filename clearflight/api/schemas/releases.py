@@ -28,11 +28,18 @@ class ReleaseCreateIn(BaseModel):
                              description="Binding id (most precise, wins over pipeline/env)")
     params: Dict[str, Any] = Field(default_factory=dict)
     backend: Optional[str] = Field(None, description="ansible / local / auto")
-    auto_approve_manual: bool = Field(
-        True,
-        description="When true, manual steps without declared inputs are approved "
-                    "automatically; steps with inputs always stop and wait. The Web UI "
-                    "passes false to go through the full manual gate.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_auto_approve(cls, data: Any) -> Any:
+        """Same removal notice as `RunCreateIn`: a release is a run, and its gates are
+        declared in the pipeline, not waived by the caller."""
+        if isinstance(data, dict) and "auto_approve_manual" in data:
+            raise ValueError(
+                "auto_approve_manual has been removed: approval is declared in the workflow. "
+                "Write `trigger: manual` on the step (or at workflow level) and release it "
+                "explicitly; a submission cannot skip a declared gate.")
+        return data
 
     @field_validator("component", "version", "env", "pipeline", "pipeline_id")
     @classmethod

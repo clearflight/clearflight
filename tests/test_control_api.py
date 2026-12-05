@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _harness import SETTINGS, repos, write_component, write_workflow  # noqa: E402
+from _harness import SETTINGS, repos, wait_until, write_component, write_workflow  # noqa: E402
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -56,6 +56,18 @@ RULES = [
     {"id": "has-build", "type": "require_stage", "name": "build", "severity": "error"},
     {"id": "has-test", "type": "require_stage", "name": "test", "severity": "error"},
 ]
+
+# A declared approval gate: `require_step(trigger: manual)` must mean this step really waits.
+GATED_WORKFLOW = """
+name: ctl-gated
+stages:
+  - name: deploy
+    steps:
+      - name: sign-off
+        module: shell
+        args: {cmd: "echo approved"}
+        trigger: manual
+"""
 
 POLICY_YAML = """\
 name: platform baseline
@@ -418,6 +430,26 @@ class TestControlApi(unittest.TestCase):
         r = self.client.post("/api/v1/releases", headers=self.dev,
                              json={"component": "ctl-comp", "version": "9.9.8"})
         self.assertIn(r.status_code, (200, 201), r.text)
+
+    def test_required_approval_really_waits(self):
+        """`require_step(trigger: manual)` used to be satisfied on paper only: the rule saw the
+        declaration while the engine skipped it (the per-run auto-approve default). The run
+        this gate lets through must now stop at that step."""
+        write_workflow(GATED_WORKFLOW, name="ctl-gated")
+        self.client.put("/api/v1/control/template", headers=self.admin, json={
+            "name": "needs approval",
+            "rules": [{"id": "sign-off", "type": "require_step", "stage": "deploy",
+                       "trigger": "manual", "severity": "error"}],
+            "enforcement": "block",
+        })
+        r = self.client.post("/api/v1/runs", headers=self.dev, json={"workflow": "ctl-gated"})
+        self.assertEqual(r.status_code, 201, r.text)
+        rid = r.json()["id"]
+        self.addCleanup(lambda: repos().runs.delete(rid))
+
+        wait_until(lambda: any(row["name"] == "sign-off" and row["status"] == "manual"
+                               for row in repos().steps.list_by_run(rid)), timeout=20)
+        self.assertEqual((repos().runs.get(rid) or {}).get("status"), "running")
 
 
 if __name__ == "__main__":

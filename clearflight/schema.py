@@ -370,10 +370,12 @@ class Step(BaseModel):
     #: person, not to the team. Same three-layer merge as `credentials`; the two keys may not
     #: name the same credential -- which token that would be is a guess, and a silent one.
     user_credentials: List[str] = Field(default_factory=list)
-    #: Trigger mode: auto = run automatically once dependencies are ready; manual = requires an
-    #: explicit trigger via API/UI (manual approval gate).
-    #: Falls back to workflow.trigger when omitted; when neither is set the default is manual
-    #: (manual takes precedence).
+    #: Trigger mode: auto = run automatically once dependencies are ready; manual = an approval
+    #: gate: the step waits for a person on every entry point (API, Web UI, releases, schedules,
+    #: CLI) and cannot be released by the submission itself.
+    #: Falls back to workflow.trigger when omitted; when neither is set the step runs
+    #: automatically. Only a **written** `manual` is a gate -- "not declared" is not "someone
+    #: approves it". See `resolve_trigger`.
     trigger: Optional[Literal["auto", "manual"]] = None
     #: Manual input fields (Jenkins input semantics). Once declared, the step is only released
     #: after the user submits the form; the values go into the run context and later steps
@@ -581,8 +583,8 @@ class Workflow(BaseModel):
     credentials: List[str] = Field(default_factory=list)
     #: Personal credential names for the whole workflow (the initiator's own tokens)
     user_credentials: List[str] = Field(default_factory=list)
-    #: Cascading default trigger mode: used by steps that do not set trigger explicitly; when
-    #: this is also empty, steps default to manual.
+    #: Cascading trigger mode: used by steps that do not set trigger explicitly. When this is
+    #: also empty, steps run automatically -- a gate exists only where `manual` is written.
     trigger: Optional[Literal["auto", "manual"]] = None
     #: Workflow-level total timeout (seconds): on expiry the cancel flow takes over and the run's
     #: terminal state is recorded as timed_out
@@ -727,6 +729,17 @@ class Workflow(BaseModel):
     @property
     def total_steps(self) -> int:
         return sum(len(s.steps) for s in self.stages)
+
+
+def resolve_trigger(step_trigger: Optional[str], wf_trigger: Optional[str]) -> str:
+    """The trigger mode that is *written down*: step wins, then workflow, otherwise auto.
+
+    Both the engine ("does this step gate?") and the policy evaluator ("does this step satisfy
+    `require_step(trigger: manual)`?") call this one function. They used to answer separately:
+    the engine treated an absent trigger as manual while the policy treated it as auto, so a
+    policy rule could be satisfied by a gate the engine would never stop at.
+    """
+    return step_trigger or wf_trigger or "auto"
 
 
 class WorkflowError(Exception):

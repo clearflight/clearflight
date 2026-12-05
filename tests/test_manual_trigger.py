@@ -1,12 +1,13 @@
-"""Manual trigger gate tests: a step with trigger=manual blocks by default and only runs after
-an explicit trigger.
+"""Manual trigger gate tests: a **declared** `trigger: manual` blocks on every entry point and
+only runs after an explicit release; a step that declares no trigger runs automatically.
 
 Covers three layers:
-- Engine layer: with auto_approve_manual=False a manual step blocks waiting for the trigger
-  (the run stays running); after the trigger the step and its downstream continue and succeed.
-- Default compatibility: with auto_approve_manual=True (the API/CLI/test default) a manual step
-  still runs to completion automatically.
-- API layer: POST /runs/{id}/steps/{stage}/{step}/trigger releases the gate.
+- Engine layer: a step that writes `trigger: manual` blocks, the run stays running/active, and
+  after the trigger the step and its downstream continue and succeed.
+- Declaration semantics: a step with no trigger does not wait, and a workflow-level
+  `trigger: manual` makes every step that does not override it a gate.
+- API layer: POST /runs/{id}/steps/{stage}/{step}/trigger releases the gate, and the removed
+  `auto_approve_manual` field is rejected with an explanation instead of being ignored.
 """
 from __future__ import annotations
 
@@ -39,18 +40,15 @@ stages:
         needs: [gate]
 """
 
-# No trigger field at all: the step defaults to manual
-# prep/after are explicitly auto; only gate has no trigger -> cascade defaults to manual, so it
-# must block waiting for the trigger
-DEFAULT_WF = """
-name: mt-default
+# No trigger anywhere: every step runs. Writing nothing is not an approval.
+UNDECLARED_WF = """
+name: mt-undeclared
 stages:
   - name: build
     steps:
       - name: prep
         module: command
         args: { cmd: "echo prep" }
-        trigger: auto
       - name: gate
         module: command
         args: { cmd: "echo gate" }
@@ -58,6 +56,21 @@ stages:
         module: command
         args: { cmd: "echo after" }
         needs: [gate]
+"""
+
+# Workflow-level gate: the default cascades to every step that does not override it.
+WF_LEVEL_WF = """
+name: mt-wf-level
+trigger: manual
+stages:
+  - name: build
+    steps:
+      - name: first
+        module: command
+        args: { cmd: "echo first" }
+      - name: auto-step
+        module: command
+        args: { cmd: "echo auto" }
         trigger: auto
 """
 
@@ -77,7 +90,7 @@ class TestManualGateEngine(unittest.TestCase):
     def test_manual_step_blocks_then_triggers(self):
         wf = load_workflow_file(write_workflow(MANUAL_WF, name="mt-eng"))
         engine = Engine(settings=SETTINGS, repos=repos())
-        run_id = engine.submit(wf, auto_approve_manual=False)
+        run_id = engine.submit(wf)
 
         # gate goes to manual (blocked), run is still active
         wait_until(lambda: _status(run_id, "gate") == "manual", timeout=20)
@@ -99,7 +112,7 @@ class TestManualGateEngine(unittest.TestCase):
         service leaks memory."""
         wf = load_workflow_file(write_workflow(MANUAL_WF, name="mt-cleanup"))
         engine = Engine(settings=SETTINGS, repos=repos())
-        run_id = engine.submit(wf, auto_approve_manual=False)
+        run_id = engine.submit(wf)
         wait_until(lambda: _status(run_id, "gate") == "manual", timeout=20)
         engine.trigger_step(run_id, "build", "gate")
         wait_until(lambda: not engine.is_active(run_id), timeout=30)
@@ -111,32 +124,29 @@ class TestManualGateEngine(unittest.TestCase):
         self.assertEqual(engine._ctx_views, {})
         self.assertEqual(engine._active_layers, {})
 
-    def test_auto_approve_runs_manual_step(self):
-        """With auto_approve_manual=True (the default) a manual step runs through as auto."""
-        wf = load_workflow_file(write_workflow(MANUAL_WF, name="mt-auto"))
+    def test_undeclared_trigger_runs_automatically(self):
+        """Nothing written means auto: the step must not wait for a person."""
+        wf = load_workflow_file(write_workflow(UNDECLARED_WF, name="mt-undeclared"))
         engine = Engine(settings=SETTINGS, repos=repos())
-        run_id = engine.submit(wf)  # auto_approve_manual defaults to True
+        run_id = engine.submit(wf)
 
         wait_until(lambda: not engine.is_active(run_id), timeout=30)
         self.assertEqual(_status(run_id, "gate"), "success")
         self.assertEqual(_status(run_id, "after"), "success")
         self.assertEqual(repos().runs.get(run_id)["status"], "success")
 
-    def test_default_trigger_is_manual_without_approval(self):
-        """No trigger field at all: the step defaults to manual and blocks when
-        auto_approve=False; the upstream auto prep finishes first, the field-less gate stays in
-        manual, and after the trigger the whole thing runs through."""
-        wf = load_workflow_file(write_workflow(DEFAULT_WF, name="mt-default"))
+    def test_workflow_level_manual_gates_every_step_that_does_not_override(self):
+        wf = load_workflow_file(write_workflow(WF_LEVEL_WF, name="mt-wf-level"))
         engine = Engine(settings=SETTINGS, repos=repos())
-        run_id = engine.submit(wf, auto_approve_manual=False)
-        wait_until(lambda: _status(run_id, "gate") == "manual", timeout=20)
-        wait_until(lambda: _status(run_id, "prep") == "success", timeout=20)
-        self.assertEqual(_status(run_id, "gate"), "manual")   # field-less step stays manual
-        self.assertNotEqual(_status(run_id, "after"), "success")  # downstream not released
-        engine.trigger_step(run_id, "build", "gate")
+        run_id = engine.submit(wf)
+
+        wait_until(lambda: _status(run_id, "first") == "manual", timeout=20)
+        self.assertNotEqual(_status(run_id, "auto-step"), "success")
+        engine.trigger_step(run_id, "build", "first")
+        # auto-step overrides the workflow trigger: after `first` is released the run finishes
+        # without a second gate.
         wait_until(lambda: not engine.is_active(run_id), timeout=30)
-        self.assertEqual(_status(run_id, "gate"), "success")
-        self.assertEqual(_status(run_id, "after"), "success")
+        self.assertEqual(_status(run_id, "auto-step"), "success")
         self.assertEqual(repos().runs.get(run_id)["status"], "success")
 
 
@@ -146,8 +156,7 @@ class TestManualGateApi(unittest.TestCase):
         app = create_app(SETTINGS)
         from fastapi.testclient import TestClient
         with TestClient(app) as client:
-            r = client.post("/api/v1/runs",
-                            json={"workflow": "api-manual", "auto_approve_manual": False})
+            r = client.post("/api/v1/runs", json={"workflow": "api-manual"})
             self.assertEqual(r.status_code, 201, r.text)
             run_id = r.json()["id"]
 
@@ -166,6 +175,18 @@ class TestManualGateApi(unittest.TestCase):
                        not in ("pending", "running"), timeout=30)
             self.assertEqual(_status(run_id, "gate"), "success")
             self.assertEqual(_status(run_id, "after"), "success")
+
+    def test_removed_auto_approve_field_is_rejected_with_a_reason(self):
+        """A client that still sends the old switch must be told why, not silently obeyed."""
+        write_workflow(MANUAL_WF, name="api-manual")
+        app = create_app(SETTINGS)
+        from fastapi.testclient import TestClient
+        with TestClient(app) as client:
+            r = client.post("/api/v1/runs",
+                            json={"workflow": "api-manual", "auto_approve_manual": True})
+            self.assertEqual(r.status_code, 422, r.text)
+            self.assertIn("removed", r.text)
+            self.assertIn("trigger: manual", r.text)
 
 
 if __name__ == "__main__":

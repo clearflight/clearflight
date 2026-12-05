@@ -66,7 +66,7 @@ class RerunAfterTimeoutTestCase(unittest.TestCase):
         """Run the workflow until the parked gate burns the whole budget."""
         wf = load_workflow_file(write_workflow(_workflow(timeout)))
         eng = Engine(settings=SETTINGS)
-        run = eng.run_sync(wf, auto_approve_manual=False)
+        run = eng.run_sync(wf)
         self.assertEqual(run["status"], "timed_out", run["message"])
         return eng, wf, run["id"]
 

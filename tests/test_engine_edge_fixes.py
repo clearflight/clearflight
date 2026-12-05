@@ -211,7 +211,7 @@ stages:
     def test_dashed_step_name_does_not_steal_neighbour_input(self):
         eng = self._engine()
         wf = load_workflow_file(write_workflow(self.WF, name="edge-own-inputs"))
-        rid = eng.submit(wf, auto_approve_manual=True)
+        rid = eng.submit(wf)
         self.addCleanup(lambda: repos().runs.delete(rid))
 
         wait_until(lambda: all(r.get("status") == "manual"

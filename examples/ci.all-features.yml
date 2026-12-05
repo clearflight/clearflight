@@ -444,7 +444,7 @@ stages:
 
   # ===========================================================================
   # 7. approval — the manual gate: trigger: manual + all four input field types
-  #    A step with inputs stops for the form regardless of auto_approve_manual; values are
+  #    The run stops here on every entry point until someone submits the form; values are
   #    isolated per (stage, step) and read downstream as {{ inputs.<step>.<key> }}.
   #    +------------ delete this block to run fully automatically ------------+
   # ===========================================================================

@@ -195,11 +195,14 @@ function card(wf) {
 }
 
 function openRun(wf) {
-  // A step with inputs always stops for form entry regardless of this choice (engine semantics);
-  // this switch only controls "whether a manual step without inputs also stops for human approval".
+  // Only declarations pause a run: `trigger: manual` (step or workflow level) and steps with
+  // inputs. There is no per-run "skip approval" switch -- a submission cannot release its own
+  // gate, so the dialog only tells the operator where the run will stop.
   const gatedSteps = wf.stages.flatMap((s) => s.steps)
-    .filter((s) => (s.inputs || []).length).map((s) => s.name);
-  const form = { backend: '', holdManual: false };
+    .filter((s) => (s.inputs || []).length
+      || (s.trigger || wf.trigger || 'auto') === 'manual')
+    .map((s) => s.name);
+  const form = { backend: '' };
   const err = h('div.field__error');
   const credHost = h('div');
   const refreshGaps = async () => {
@@ -215,9 +218,9 @@ function openRun(wf) {
       h('div.subtle', wf.path),
       gatedSteps.length
         ? h('div.alert.alert--info', { role: 'note' },
-            t('This pipeline has {p0} input-gate steps: ', { p0: gatedSteps.length }),
+            t('This pipeline stops at {p0} gate step(s): ', { p0: gatedSteps.length }),
             h('strong', gatedSteps.join('、')),
-            t('. The run pauses there until you submit input on the run details page.'))
+            t('. Release them on the run details page when the run reaches them.'))
         : null,
       credHost,
       // Parameter form (UI-P0-2): built from the workflow's vars; empty means keep the default
@@ -229,14 +232,6 @@ function openRun(wf) {
           h('option', { value: '' }, t('Use server default')),
           h('option', { value: 'ansible' }, 'ansible-runner'),
           h('option', { value: 'local' }, t('Built-in executor')))),
-      h('label.field',
-        h('div.row',
-          h('input.checkbox', {
-            type: 'checkbox',
-            onchange: (e) => { form.holdManual = e.target.checked; },
-          }),
-          h('span.field__label', t('Also pause manual steps (except approval gates) for approval'),
-            FieldHint(t('Unchecked: manual steps without inputs pass automatically; steps with inputs always pause.'))))),
       err),
     actions: [
       { label: t('Cancel'), onClick: ({ close }) => close() },
@@ -263,7 +258,6 @@ function openRun(wf) {
           try {
             const run = await api.createRun({
               workflow: wf.name, params: got.params, backend: form.backend || null,
-              auto_approve_manual: !form.holdManual,
             });
             toast(t('Started {p0}', { p0: wf.name }), { title: t('Running'), kind: 'success' });
             close();

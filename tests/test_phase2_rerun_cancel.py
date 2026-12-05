@@ -63,8 +63,7 @@ stages:
         needs: [slow]
 """
 
-# Gate with inputs: uses "fill in the form and submit" semantics, still waits under
-# auto_approve
+# Gate with inputs: "fill in the form and submit" semantics; it always waits for the form
 INPUT_WF = """
 name: p2-inputs
 stages:
@@ -152,7 +151,7 @@ class TestGateNotPolluted(_Case):
 
     def test_trigger_on_finished_run_rejected(self):
         wf = load_workflow_file(write_workflow(GATE_WF, name="p2-gate"))
-        rid = self._submit(wf, {}, auto_approve_manual=False)
+        rid = self._submit(wf, {})
         self._wait_step(rid, "gate", "manual")
 
         self.engine.cancel(rid)
@@ -177,7 +176,7 @@ class TestGateNotPolluted(_Case):
         """Even if a trigger was rejected before, a rerun must wait for the gate again
         (defence in depth)."""
         wf = load_workflow_file(write_workflow(GATE_WF, name="p2-gate"))
-        rid = self._submit(wf, {}, auto_approve_manual=False)
+        rid = self._submit(wf, {})
         self._wait_step(rid, "gate", "manual")
 
         self.engine.cancel(rid)
@@ -252,7 +251,7 @@ class TestReapStale(_Case):
         """`manual` is also a "non-terminal" state and must be reaped along with everything
         else."""
         wf = load_workflow_file(write_workflow(GATE_WF, name="p2-manual"))
-        rid = self._submit(wf, {}, auto_approve_manual=False)
+        rid = self._submit(wf, {})
         self._wait_step(rid, "gate", "manual")
 
         cutoff = datetime.now().astimezone().isoformat()
@@ -332,7 +331,7 @@ class TestCancelTerminal(_Case):
         """No terminal state may be touched — especially timed_out (missing it rewrites the
         timeout reason)."""
         wf = load_workflow_file(write_workflow(GATE_WF, name="p2-terminal"))
-        rid = self._submit(wf, {}, auto_approve_manual=False)
+        rid = self._submit(wf, {})
         self.engine.cancel(rid)
         self._finish(rid)
 

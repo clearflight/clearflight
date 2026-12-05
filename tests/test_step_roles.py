@@ -117,8 +117,7 @@ class _Base(unittest.TestCase):
         return {"Authorization": f"Bearer {body['token']}", "uid": body["user"]["id"]}
 
     def _start_run(self, who: dict, workflow: str) -> str:
-        r = self.client.post("/api/v1/runs", headers=who,
-                             json={"workflow": workflow, "auto_approve_manual": False})
+        r = self.client.post("/api/v1/runs", headers=who, json={"workflow": workflow})
         self.assertEqual(r.status_code, 201, r.text)
         rid = r.json()["id"]
         self.addCleanup(lambda: repos().runs.delete(rid))
@@ -132,8 +131,8 @@ class _Base(unittest.TestCase):
             return False
         wait_until(ready, timeout=15)
 
-    def _trigger(self, rid: str, who: dict):
-        return self.client.post(f"/api/v1/runs/{rid}/steps/uat/sign-off/trigger",
+    def _trigger(self, rid: str, who: dict, step: str = "sign-off"):
+        return self.client.post(f"/api/v1/runs/{rid}/steps/uat/{step}/trigger",
                                 headers=who)
 
 
@@ -168,12 +167,11 @@ class TestStepRoleGate(_Base):
         r = self._trigger(rid, self.dev)
         self.assertEqual(r.status_code, 200, r.text)
 
-    def test_role_gate_holds_without_the_explicit_flag(self):
-        """DEF-015: a `roles: [qa]` step must wait even when the caller relies on the
-        historical `auto_approve_manual=True` default (API tokens, CLI-style submissions).
+    def test_role_gate_holds_on_a_plain_submission(self):
+        """DEF-015: a `roles: [qa]` step waits for an API submission with no extra field.
 
-        Before the fix the default turned the gate into an automatic step, so neither the wait
-        nor the role check ever happened and any member could ship through it.
+        There is no per-run switch that turns the gate into an automatic step, so the wait and
+        the role check always happen.
         """
         r = self.client.post("/api/v1/runs", headers=self.dev, json={"workflow": "role-gate"})
         self.assertEqual(r.status_code, 201, r.text)
@@ -183,19 +181,23 @@ class TestStepRoleGate(_Base):
         self._wait_manual(rid)
         self.assertEqual(self._trigger(rid, self.dev).status_code, 403)
 
-    def test_step_without_roles_keeps_the_historical_default(self):
-        """The forced wait applies to role-gated steps only: a plain manual step submitted
-        without the flag still runs through, so API/CLI callers see no change (DEF-015)."""
+    def test_plain_manual_step_waits_too(self):
+        """A plain `trigger: manual` (no roles) is still a gate on an API submission: the
+        absence of roles only means any member may release it."""
         r = self.client.post("/api/v1/runs", headers=self.dev, json={"workflow": "role-open"})
         self.assertEqual(r.status_code, 201, r.text)
         rid = r.json()["id"]
         self.addCleanup(lambda: repos().runs.delete(rid))
+
+        self._wait_manual(rid)
+        self.assertEqual(self._trigger(rid, self.dev).status_code, 200)
         wait_until(lambda: (repos().runs.get(rid) or {}).get("status") == "success",
                    timeout=20)
 
-    def test_plain_gate_after_role_gate_keeps_auto_default(self):
-        """DEF-026: only the roled gate waits; a sibling plain manual gate in the same run
-        keeps the historical auto-approve default instead of being dragged into manual mode."""
+    def test_each_gate_in_the_same_run_is_released_on_its_own(self):
+        """DEF-026: the two gates stay independent -- `roles` narrows *who* may release the
+        first one, but it neither drags the plain sibling into the same gate nor waves the
+        sibling through. Each parks in declaration order and is released by its own click."""
         write_workflow(MIXED, name="role-mixed")
         r = self.client.post("/api/v1/runs", headers=self.dev, json={"workflow": "role-mixed"})
         self.assertEqual(r.status_code, 201, r.text)
@@ -203,13 +205,15 @@ class TestStepRoleGate(_Base):
         self.addCleanup(lambda: repos().runs.delete(rid))
 
         self._wait_manual(rid, step="sign-off")
-        # While sign-off waits for QA, the plain gate must not be parked as manual.
+        # While sign-off waits for QA, the plain gate has not been reached yet.
         for row in repos().steps.list_by_run(rid):
             if row["name"] == "confirm":
                 self.assertNotEqual(row["status"], "manual", row)
 
-        r = self._trigger(rid, self.qa)
-        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self._trigger(rid, self.qa).status_code, 200)
+        # The plain gate is a gate too: it waits for a member instead of running through.
+        self._wait_manual(rid, step="confirm")
+        self.assertEqual(self._trigger(rid, self.dev, step="confirm").status_code, 200)
         wait_until(lambda: (repos().runs.get(rid) or {}).get("status") == "success",
                    timeout=20)
 

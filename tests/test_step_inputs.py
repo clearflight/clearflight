@@ -6,9 +6,8 @@ Three layers covered:
   validate_input_values
 - DAO layer: inputs are persisted per (stage, step); the same key on different steps does
   not collide
-- engine layer: a step declaring inputs does not skip even under
-  auto_approve_manual=True; after submit_inputs the step gets its own values and downstream
-  steps reference them via `{{ inputs.* }}`
+- engine layer: a step declaring inputs always waits for submission; after submit_inputs the
+  step gets its own values and downstream steps reference them via `{{ inputs.* }}`
 - end to end: two steps each have a `version` field and each resolves to its own
 """
 from __future__ import annotations
@@ -276,17 +275,14 @@ class TestFindStep(unittest.TestCase):
 
 class TestInputsEngine(unittest.TestCase):
     def test_inputs_steps_run_without_gate_when_autofilled(self):
-        """With auto_approve=True, a step declaring inputs still waits for submission (it is
-        not silently skipped).
+        """A step declaring inputs waits for submission even when nothing else is declared.
 
-        Key point: auto_approve_manual=True is required here -- an ordinary step without a
-        declared trigger runs straight away under True, while a step with inputs still
-        gates. With False, every step without a declared trigger becomes manual and
-        "inputs force a gate" could not be observed.
+        The sibling steps declare no trigger and run straight away; the form gate is the only
+        thing that stops the run, which is exactly what the declaration asks for.
         """
         wf = load_workflow_file(write_workflow(ISO_WF, name="inp-eng"))
         engine = Engine(settings=SETTINGS, repos=repos())
-        run_id = engine.submit(wf, auto_approve_manual=True)
+        run_id = engine.submit(wf)
 
         wait_until(lambda: _status(run_id, "confirm-release") == "manual", timeout=20)
         # downstream must not run before submission
@@ -326,7 +322,7 @@ class TestInputsEngine(unittest.TestCase):
     def test_trigger_rejected_for_step_with_inputs(self):
         wf = load_workflow_file(write_workflow(ISO_WF, name="inp-reject"))
         engine = Engine(settings=SETTINGS, repos=repos())
-        run_id = engine.submit(wf, auto_approve_manual=False)
+        run_id = engine.submit(wf)
         wait_until(lambda: _status(run_id, "confirm-release") == "manual", timeout=20)
         # a step with inputs cannot be released by trigger alone without values
         self.assertFalse(engine.trigger_step(run_id, "deploy", "confirm-release"))
@@ -336,7 +332,7 @@ class TestInputsEngine(unittest.TestCase):
     def test_submit_invalid_values_rejected(self):
         wf = load_workflow_file(write_workflow(ISO_WF, name="inp-invalid"))
         engine = Engine(settings=SETTINGS, repos=repos())
-        run_id = engine.submit(wf, auto_approve_manual=False)
+        run_id = engine.submit(wf)
         wait_until(lambda: _status(run_id, "confirm-release") == "manual", timeout=20)
 
         with self.assertRaises(InputError) as cm:
@@ -352,7 +348,7 @@ class TestInputsEngine(unittest.TestCase):
     def test_submit_unknown_step(self):
         wf = load_workflow_file(write_workflow(ISO_WF, name="inp-nostep"))
         engine = Engine(settings=SETTINGS, repos=repos())
-        run_id = engine.submit(wf, auto_approve_manual=False)
+        run_id = engine.submit(wf)
         wait_until(lambda: _status(run_id, "confirm-release") == "manual", timeout=20)
         with self.assertRaises(InputError) as cm:
             engine.submit_inputs(run_id, "deploy", "nope", {"version": "1.0.0"})
@@ -363,7 +359,7 @@ class TestInputsEngine(unittest.TestCase):
     def test_no_inputs_step_rejects_submit(self):
         wf = load_workflow_file(write_workflow(PLAIN_WF, name="inp-plain"))
         engine = Engine(settings=SETTINGS, repos=repos())
-        run_id = engine.submit(wf, auto_approve_manual=False)
+        run_id = engine.submit(wf)
         wait_until(lambda: _status(run_id, "gate") == "manual", timeout=20)
         with self.assertRaises(InputError) as cm:
             engine.submit_inputs(run_id, "build", "gate", {"x": "1"})
@@ -378,7 +374,7 @@ class TestInputsEngine(unittest.TestCase):
         references always exist."""
         wf = load_workflow_file(write_workflow(ISO_WF, name="inp-defaults"))
         engine = Engine(settings=SETTINGS, repos=repos())
-        run_id = engine.submit(wf, auto_approve_manual=False)
+        run_id = engine.submit(wf)
         wait_until(lambda: _status(run_id, "confirm-release") == "manual", timeout=20)
         out = engine.submit_inputs(run_id, "deploy", "confirm-release",
                                    {"version": "2.0.0"})

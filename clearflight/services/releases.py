@@ -50,7 +50,6 @@ class ReleaseService:
     def create(self, component: str, version: str = "", pipeline: str = "", env: str = "",
                params: Optional[Dict[str, Any]] = None, backend: Optional[str] = None,
                actor: str = "", request_id: str = "",
-               auto_approve_manual: bool = True,
                pipeline_id: str = "",
                actor_id: str = "", actor_source: str = "") -> Dict[str, Any]:
         comp = self.components.require(component)
@@ -87,7 +86,6 @@ class ReleaseService:
             actor=actor,
             request_id=request_id,
             application_id=self.application_id,
-            auto_approve_manual=auto_approve_manual,
             actor_id=actor_id, actor_source=actor_source,
         )
         run_id = run["id"]

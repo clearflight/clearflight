@@ -402,20 +402,20 @@ hold several roles at once (`developer` + `qa`).
 
 Role names are lowercase (`a-z0-9_-`), so write `qa`, not `QA` — an uppercase role is rejected at
 load time. `validate` also warns when a role is not defined in this application (only an
-administrator can then pass the gate) or when `roles` is written on a step that is not a manual
-gate, where it can never take effect.
+administrator can then pass the gate). Writing `roles` on a step that does not declare `manual`
+still makes it a gate: the step waits, and the roles decide who may release it.
 
-**Declaring `roles` makes the step wait, whichever way the run was started** (3.4.2). `auto_approve_manual`
-— the default for API/CLI submissions, releases and schedules — skips plain manual steps, but a step
-carrying `roles` is exempt from it: otherwise the token that submitted the run would be the one
-approving the gate, and the role check would never run. So a scheduled or API-submitted workflow that
-declares `roles` parks at that step until a holder of one of the roles (or an administrator) releases
-it. A step that only has `trigger: manual` and no `roles` keeps the old behaviour and runs through
-under `auto_approve_manual=True`. The synchronous CLI path is the exception: it waits inline, so it
-keeps the flag as given.
+**A declared gate waits on every entry point.** `trigger: manual` on a step — or at workflow level —
+means a person releases it, whether the run was started from the Web UI, the API, a client token, a
+release, a schedule or the CLI. There is no per-run switch to skip it: otherwise the token that
+submitted the run would be the one approving the gate, and the approval would be a formality. A step
+that writes `trigger: auto` inside a `trigger: manual` workflow overrides the workflow default; a
+step that writes nothing runs automatically.
 
-A rejection returns 403 with `details.required` (the roles needed) and `details.yours` (yours); the
-run detail page shows "requires qa" on that step directly, instead of making you click to find out.
+`roles:` narrows **who** may release the gate; `inputs:` additionally collects values before
+release. Both gate on their own, whatever the trigger says. A rejection returns 403 with
+`details.required` (the roles needed) and `details.yours` (yours); the run detail page shows
+"requires qa" on that step directly, instead of making you click to find out.
 
 ```bash
 # Create a role (application admin)
@@ -506,8 +506,8 @@ in different rows and never overwrite each other:
 > ambiguity, whereas `inputs.a.b` first evaluates the attribute `inputs.a` and breaks the chain if it
 > does not exist.
 
-**Gate semantics:** a step with `inputs` is **not skipped even under `auto_approve_manual=True`** —
-otherwise there would be no user input. Such a step is marked `manual` until submitted.
+**Gate semantics:** a step with `inputs` always waits for the form — there is no switch that skips
+it, because otherwise there would be no user input. Such a step is marked `manual` until submitted.
 
 **Persist first, then release:** `submit_inputs` writes the values into `run_contexts` and refreshes
 the in-memory view *before* waking the blocked worker, avoiding a race where the worker wakes up and

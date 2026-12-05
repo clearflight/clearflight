@@ -31,13 +31,13 @@
 #
 # ------------------------------------------------------------------ how to run
 # This pipeline has **two manual approval gates** (release approval + rollback plan approval) and stops
-# there waiting for form input. A step with `inputs` **blocks regardless of auto_approve_manual**, and the
-# waiting state only exists inside the running service, so the run has to be started by the server:
+# there waiting for form input on every entry point. The waiting state only exists inside the running
+# service, so the run has to be started with the server up:
 #
 #   1. start the service:            python3 -m clearflight --port 8080
 #   2. start a run, from the Web UI (Workflows -> Run), or via the API:
 #      curl -X POST http://127.0.0.1:8080/api/v1/runs -H 'content-type: application/json' \
-#        -d '{"workflow_path":"'"$PWD"'/examples/ci.cicd-showcase.yml","auto_approve_manual":false}'
+#        -d '{"workflow_path":"'"$PWD"'/examples/ci.cicd-showcase.yml"}'
 #   3. open the run detail page and submit each form when it appears (equivalent to the API's
 #      POST /api/v1/runs/<run_id>/inputs/<stage>/<step>).
 #

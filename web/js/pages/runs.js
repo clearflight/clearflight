@@ -269,7 +269,7 @@ async function openCreate() {
             return;
           }
           try {
-            const run = await api.createRun({ workflow: form.workflow, params: got.params, backend: form.backend || null, auto_approve_manual: false });
+            const run = await api.createRun({ workflow: form.workflow, params: got.params, backend: form.backend || null });
             toast(t('Started {p0}', { p0: run.workflow }), { title: t('Running'), kind: 'success' });
             close();
             navigate(`/runs/${run.id}`);

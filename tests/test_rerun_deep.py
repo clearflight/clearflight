@@ -298,7 +298,7 @@ class TestStageStepConsistency(_Case):
         """Rerunning an approval step must wait for approval again — auto-releasing on the old
         value would bypass the gate."""
         wf = load_workflow_file(write_workflow(INPUT_WF, name="rr-inputs"))
-        rid = self.engine.submit(wf, auto_approve_manual=True)
+        rid = self.engine.submit(wf)
         self._runs.append(rid)
         wait_until(lambda: self._step_status(rid, "approve") == "manual", timeout=15)
 

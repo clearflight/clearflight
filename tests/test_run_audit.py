@@ -80,7 +80,7 @@ class RunAuditTest(unittest.TestCase):
 
     def _create(self, workflow="audit-plain", actor="alice", source="user"):
         return svc().create(workflow=workflow, params={}, actor=actor,
-                            actor_source=source, auto_approve_manual=False)["id"]
+                            actor_source=source)["id"]
 
     def _rows(self, run_id, **kw):
         return svc().audit(run_id, **kw)["items"]

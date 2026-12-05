@@ -1,9 +1,8 @@
 """Rerun gate consistency (regression for Phase-1 review issues 1 and 2).
 
 Three guarantees:
-1. The manual gate keeps the semantics of the original submission — a run started from the UI
-   (auto_approve_manual=False) that is canceled and rerun still leaves the step in manual
-   waiting for a trigger instead of silently releasing it;
+1. A declared manual gate is recomputed on rerun — approvals are cleared and the step returns to
+   manual waiting for a person, instead of being released by the rerun;
 2. A step's roles gate applies to reruns too — both the target and the downstream steps pulled
    along must pass `check_step_roles`, same rule as the trigger endpoint;
 3. The Control gate applies to reruns too — under block enforcement a rerun returns 422
@@ -111,9 +110,8 @@ class _Base(unittest.TestCase):
         body = r.json()
         return {"Authorization": f"Bearer {body['token']}", "uid": body["user"]["id"]}
 
-    def _start(self, who: dict, workflow: str, auto_approve: bool) -> str:
-        r = self.client.post("/api/v1/runs", headers=who,
-                             json={"workflow": workflow, "auto_approve_manual": auto_approve})
+    def _start(self, who: dict, workflow: str) -> str:
+        r = self.client.post("/api/v1/runs", headers=who, json={"workflow": workflow})
         self.assertEqual(r.status_code, 201, r.text)
         rid = r.json()["id"]
         self.addCleanup(lambda: repos().runs.delete(rid))
@@ -152,7 +150,7 @@ class TestRerunKeepsManualGate(_Base):
     def test_rerun_does_not_silently_approve(self):
         """Rerun after cancel: the step returns to manual and waits instead of succeeding
         directly."""
-        rid = self._start(self.dev, "rerun-gate-manual", auto_approve=False)
+        rid = self._start(self.dev, "rerun-gate-manual")
         self._wait_manual(rid)
         self._cancel(rid)
 
@@ -166,23 +164,30 @@ class TestRerunKeepsManualGate(_Base):
         wait_until(lambda: (repos().runs.get(rid) or {}).get("status") == "success",
                    timeout=20)
 
-    def test_api_initiated_run_keeps_auto_semantics(self):
-        """A run started through the API (auto=True) is still auto-released on rerun — no
-        behavior regression."""
-        rid = self._start(self.dev, "rerun-gate-manual", auto_approve=True)
+    def test_completed_run_re_gates_on_rerun(self):
+        """Even a run that already passed its gate must earn the approval again: the rerun
+        clears `approved_at` and the declared gate parks once more."""
+        rid = self._start(self.dev, "rerun-gate-manual")
+        self._wait_manual(rid)
+        r = self.client.post(f"/api/v1/runs/{rid}/steps/uat/sign-off/trigger",
+                             headers=self.dev)
+        self.assertEqual(r.status_code, 200, r.text)
         wait_until(lambda: (repos().runs.get(rid) or {}).get("status") == "success",
                    timeout=20)
+
         r = self._rerun(rid, self.dev)
         self.assertEqual(r.status_code, 202, r.text)
-        self._wait_rerun_done(rid)
-        self.assertEqual((repos().runs.get(rid) or {}).get("status"), "success")
-        row = next(x for x in repos().steps.list_by_run(rid) if x["name"] == "sign-off")
-        self.assertEqual(row["status"], "success")
+        self._wait_manual(rid)
+        r = self.client.post(f"/api/v1/runs/{rid}/steps/uat/sign-off/trigger",
+                             headers=self.dev)
+        self.assertEqual(r.status_code, 200, r.text)
+        wait_until(lambda: (repos().runs.get(rid) or {}).get("status") == "success",
+                   timeout=20)
 
 
 class TestRerunRespectsStepRoles(_Base):
     def test_developer_cannot_rerun_roled_step(self):
-        rid = self._start(self.qa, "rerun-gate-roled", auto_approve=False)
+        rid = self._start(self.qa, "rerun-gate-roled")
         self._wait_manual(rid)
         self._cancel(rid)
 
@@ -191,7 +196,7 @@ class TestRerunRespectsStepRoles(_Base):
         self.assertEqual(r.json()["error"]["code"], "forbidden")
 
     def test_qa_can_rerun_roled_step(self):
-        rid = self._start(self.qa, "rerun-gate-roled", auto_approve=False)
+        rid = self._start(self.qa, "rerun-gate-roled")
         self._wait_manual(rid)
         self._cancel(rid)
 
@@ -224,7 +229,7 @@ stages:
         roles: [qa]
 """
         write_workflow(wf, name="rerun-gate-downstream")
-        rid = self._start(self.qa, "rerun-gate-downstream", auto_approve=True)
+        rid = self._start(self.qa, "rerun-gate-downstream")
         # `roles: [qa]` holds even when the caller asks for auto-approval (DEF-015), so this run
         # only becomes the finished baseline for a rerun after QA releases its gate.
         self._wait_manual(rid)
@@ -241,7 +246,7 @@ class TestRerunPassesControlGate(_Base):
     def test_block_template_rejects_rerun(self):
         """Control in block mode rejects reruns too — otherwise a historical run is a fast
         lane."""
-        rid = self._start(self.dev, "rerun-gate-plain", auto_approve=True)
+        rid = self._start(self.dev, "rerun-gate-plain")
         wait_until(lambda: (repos().runs.get(rid) or {}).get("status") == "success",
                    timeout=20)
 

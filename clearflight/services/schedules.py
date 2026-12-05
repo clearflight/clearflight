@@ -325,10 +325,11 @@ class ScheduleService:
                     pipeline_id=row["pipeline_id"],
                     params=params,
                     actor=label,
-                    auto_approve_manual=True,
                     # Runs started by a schedule: {{ user_source }} lets the workflow tell
                     # "clicked by a person" from "run by a schedule" (e.g. only notify on
                     # manual releases). The owner id is what lets `user_credentials:` resolve.
+                    # Approval is not decided here: a pipeline that declares `trigger: manual`
+                    # parks until someone releases it, like any other entry point.
                     actor_id=row.get("owner_user_id") or "",
                     actor_source="schedule",
                 )
