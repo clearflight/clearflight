@@ -244,7 +244,7 @@ def rerun_plan(
 
 
 @router.post("/{run_id}/rerun", response_model=RerunOut, status_code=202,
-             summary="Rerun a single step (resetting and rerunning its downstream)")
+             summary="Rerun a step, alone or with its downstream")
 def rerun_step(
     run_id: str,
     payload: RerunIn,
@@ -256,14 +256,15 @@ def rerun_step(
 ) -> RerunOut:
     rate_limit_write(client_key(request))
     rid = safe_run_id(run_id)
-    # A rerun also re-executes downstream steps: check the role gate for the target and
-    # each downstream step (same rule as trigger). Without this, "cancel -> rerun" would
-    # bypass authorizations like `roles: [qa]` (Phase-1 review issue 1)
+    # A rerun re-executes the hit set: check the role gate for the target and — only when the
+    # downstream reruns too — each downstream step (same rule as trigger). Without this,
+    # "cancel -> rerun" would bypass authorizations like `roles: [qa]` (Phase-1 review issue 1)
     plan = svc.rerun_plan(rid, payload.stage, payload.step)
-    for item in (plan["target"], *plan["downstream"]):
+    scope = [plan["target"]] if payload.mode == "only" else [plan["target"], *plan["downstream"]]
+    for item in scope:
         check_step_roles(p, application_id, svc.step_roles(rid, item["stage"], item["step"]),
                          item["stage"], item["step"])
-    data = svc.rerun(rid, payload.stage, payload.step, actor=actor,
+    data = svc.rerun(rid, payload.stage, payload.step, mode=payload.mode, actor=actor,
                      request_id=getattr(request.state, "request_id", ""))
     incr("api_runs_rerun")
     return RerunOut(**data)

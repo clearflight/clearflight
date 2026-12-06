@@ -94,7 +94,7 @@ Status codes are separated by **category** so a client can decide whether to ret
 | GET | `/api/v1/runs/{run_id}` | Run detail (stages + steps + artifacts, nested) |
 | POST | `/api/v1/runs/{run_id}/cancel` | Cancel a run (already finished → 409) |
 | GET | `/api/v1/runs/{run_id}/rerun-plan?stage=&step=` | Rerun impact preview: the downstream steps that would be reset |
-| POST | `/api/v1/runs/{run_id}/rerun` | Submit a single-step rerun (with downstream) `{stage, step}` → 202 |
+| POST | `/api/v1/runs/{run_id}/rerun` | Submit a step rerun `{stage, step, mode?}` → 202; `mode: "all"` (default) reruns the step and its downstream, `"only"` reruns the step alone |
 | GET | `/api/v1/runs/{run_id}/input-forms` | Every step in the run with `inputs`, its field spec, and submitted values |
 | GET | `/api/v1/runs/{run_id}/steps/{stage}/{step}/inputs` | Field spec and submitted values of one step |
 | POST | `/api/v1/runs/{run_id}/steps/{stage}/{step}/inputs` | Submit inputs and release the step `{values:{...}}` (400 on validation failure, `details.errors` per field) |

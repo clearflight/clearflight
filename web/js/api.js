@@ -370,7 +370,7 @@ export const api = {
   run: (id) => request('GET', `/runs/${id}`),
   cancelRun: (id) => request('POST', `/runs/${id}/cancel`),
   rerunPlan: (id, stage, step) => request('GET', `/runs/${id}/rerun-plan`, { query: { stage, step } }),
-  rerunStep: (id, stage, step) => request('POST', `/runs/${id}/rerun`, { body: { stage, step } }),
+  rerunStep: (id, stage, step, mode = 'all') => request('POST', `/runs/${id}/rerun`, { body: { stage, step, mode } }),
   triggerStep: (id, stage, step) => request('POST', `/runs/${encodeURIComponent(id)}/steps/${encodeURIComponent(stage)}/${encodeURIComponent(step)}/trigger`),
   /* Manual input gate: submit form values to let the step proceed; query field spec and submitted values */
   submitStepInputs: (id, stage, step, values) =>

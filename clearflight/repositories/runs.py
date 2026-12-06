@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..core.db import ConnectionPool
 
@@ -694,12 +694,28 @@ class StepRepository:
                 (message, step_id, _now()))
             return cur.rowcount > 0
 
-    def clear_approvals(self, run_id: str) -> None:
-        """Drop every approval of a run. A rerun has to pass its gates again."""
+    def clear_approvals(self, run_id: str,
+                        targets: Optional[List[Tuple[str, str]]] = None) -> None:
+        """Drop approvals so a rerun has to pass its gates again.
+
+        `targets` narrows it to the (stage, step) pairs that will actually rerun. An "only this
+        step" rerun leaves its downstream alone, and their approvals are part of what is being
+        left alone — wiping them would make a successful step look unapproved.
+        """
         with self.pool.transaction() as conn:
+            if targets is None:
+                conn.execute(
+                    "UPDATE step_runs SET approved_at='', approved_by='', gate_deadline=''"
+                    " WHERE run_id=%s", (run_id,))
+                return
+            if not targets:
+                return
+            cond = " OR ".join(["(st.name=%s AND s.name=%s)"] * len(targets))
+            params: List[Any] = [run_id] + [v for pair in targets for v in pair]
             conn.execute(
-                "UPDATE step_runs SET approved_at='', approved_by='', gate_deadline=''"
-                " WHERE run_id=%s", (run_id,))
+                "UPDATE step_runs s SET approved_at='', approved_by='', gate_deadline=''"
+                " FROM stage_runs st WHERE st.id=s.stage_id AND s.run_id=%s"
+                f" AND ({cond})", params)
 
     @staticmethod
     def _map(row: Dict[str, Any]) -> Dict[str, Any]:

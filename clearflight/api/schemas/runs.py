@@ -1,7 +1,7 @@
 """Request / response models for runs."""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -138,6 +138,10 @@ class RerunIn(BaseModel):
 
     stage: str = Field(..., min_length=1, description="Stage name")
     step: str = Field(..., min_length=1, description="Step name")
+    #: `all` reruns the step plus everything downstream (their output came from this step);
+    #: `only` reruns just this step and leaves the rest, including their approvals, untouched.
+    mode: Literal["all", "only"] = Field(
+        "all", description="all = this step and its downstream; only = this step alone")
 
 
 class RerunPlanOut(BaseModel):
@@ -153,6 +157,7 @@ class RerunPlanOut(BaseModel):
 class RerunOut(BaseModel):
     run_id: str
     accepted: bool = True
+    mode: str = "all"
     target: RerunTarget
     downstream: List[RerunTarget] = Field(default_factory=list)
     count: int = 0

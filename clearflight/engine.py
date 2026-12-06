@@ -679,17 +679,21 @@ class Engine:
         return write_snapshot(self.settings, run_id, text)
 
     def submit_rerun(self, wf: Workflow, run_id: str, stage: str, step: str,
-                     params: Optional[Dict[str, Any]] = None) -> bool:
-        """Rerun one step inside the original run (resetting downstream). False if running.
+                     params: Optional[Dict[str, Any]] = None,
+                     include_downstream: bool = True) -> bool:
+        """Rerun one step inside the original run. False if running.
 
-        Difference from `submit`: no new run, no workspace rebuild; only the target and its
-        downstream are reset to pending and run again, all other stage / step results are
-        kept as they are.
+        Difference from `submit`: no new run, no workspace rebuild; only the target (and, unless
+        `include_downstream` is false, its downstream) is reset to pending and run again, all
+        other stage / step results are kept as they are.
 
-        A rerun must earn its approval again: approvals are cleared and every gate in the hit
-        set is recomputed from the workflow's declarations, so "cancel -> rerun" cannot
-        silently release a step that is waiting for a person.
+        A rerun must earn its approval again: approvals are cleared for the steps that will
+        actually run, and every gate in the hit set is recomputed from the workflow's
+        declarations, so "cancel -> rerun" cannot silently release a step waiting for a person.
         """
+        targets = {(stage, step)}
+        if include_downstream:
+            targets |= dependent_steps(wf, stage, step)
         with self._lock:
             if run_id in self._cancels:      # dedupe: a running run accepts no rerun
                 return False
@@ -706,7 +710,9 @@ class Engine:
         # A rerun must earn its approval again: a leftover `approved_at` would let it through
         # the gate it is supposed to stop at. Cleared here, synchronously -- if it happened
         # later inside the worker, an approval arriving in between would be wiped by it.
-        self.repos.steps.clear_approvals(run_id)
+        # Only the steps that will rerun: an "only this step" rerun leaves downstream
+        # approvals (and their success records) untouched.
+        self.repos.steps.clear_approvals(run_id, sorted(targets))
         # Also synchronous: the run is "running" from the moment the caller got its 202.
         # Leaving it canceled until the worker starts would make `trigger_step` reject the
         # approval that the same caller sends a millisecond later.
@@ -721,7 +727,8 @@ class Engine:
                                # previous attempt describe *that* attempt. Leaving them set makes
                                # the scheduler stop the new one on its first tick.
                                cancel_requested=0, timed_out=0)
-        self.pool.submit(self._safe_rerun, run_id, wf, params or {}, cancel, stage, step)
+        self.pool.submit(self._safe_rerun, run_id, wf, params or {}, cancel, stage, step,
+                         include_downstream)
         return True
 
     def cancel(self, run_id: str) -> bool:
@@ -1827,7 +1834,8 @@ class Engine:
     # ------------------------------------------------------------ rerun
 
     def _safe_rerun(self, run_id: str, wf: Workflow, params: Dict[str, Any],
-                    cancel: threading.Event, stage: str, step: str) -> None:
+                    cancel: threading.Event, stage: str, step: str,
+                    include_downstream: bool = True) -> None:
         """Thread-pool wrapper for reruns: exception backstop + memory cleanup.
 
         Holds the run's advance lock for the whole rerun. Without it a `_drive` loop started by
@@ -1838,7 +1846,7 @@ class Engine:
         lock = self._advance_lock_for(run_id)
         lock.acquire()
         try:
-            self._rerun(run_id, wf, params, cancel, stage, step)
+            self._rerun(run_id, wf, params, cancel, stage, step, include_downstream)
         except Exception as exc:
             _log.exception("rerun error in run %s", run_id)
             logstore.append(run_id, "error",
@@ -1856,14 +1864,17 @@ class Engine:
             unbind(tokens)
 
     def _rerun(self, run_id: str, wf: Workflow, params: Dict[str, Any],
-               cancel: threading.Event, stage_name: str, step_name: str) -> None:
-        """Rerun a step: reset the target and its downstream to pending, then run them
-        in dependency order.
+               cancel: threading.Event, stage_name: str, step_name: str,
+               include_downstream: bool = True) -> None:
+        """Rerun a step: reset the target (and, by default, its downstream) to pending, then run
+        them in dependency order.
 
         Key differences from `_execute`:
 
         - **Hit set**: only the target and its downstream run, all other stages/steps keep
-          their existing results
+          their existing results. With `include_downstream=False` the hit set is the target
+          alone; downstream keeps its results and its approvals, which is the caller's explicit
+          choice ("just retry this one").
         - **Variable table**: rebuilt from `run_contexts` (the in-memory table of the first
           execution is long gone)
         - **Prefilled results**: non-hit steps get their DB terminal state seeded into
@@ -1880,7 +1891,7 @@ class Engine:
         settings = self.settings
         workspace = Path(settings.workspace_dir(run_id))
 
-        hit = dependent_steps(wf, stage_name, step_name)
+        hit = dependent_steps(wf, stage_name, step_name) if include_downstream else set()
         hit.add((stage_name, step_name))
         by_stage: Dict[str, Set[str]] = {}
         for st, sp in hit:
@@ -1947,8 +1958,10 @@ class Engine:
         events.emit(run_id, "run", run=self.repos.runs.get(run_id))
         logstore.append(
             run_id, "info",
-            f"Rerun {stage_name}/{step_name} · {len(hit) - 1} downstream steps · "
-            f"{len(by_stage)} stages",
+            f"Rerun {stage_name}/{step_name} · "
+            + (f"{len(hit) - 1} downstream steps · " if include_downstream
+               else "only this step · ")
+            + f"{len(by_stage)} stages",
         )
 
         # ---- rebuild context

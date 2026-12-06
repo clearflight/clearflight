@@ -1206,25 +1206,70 @@ async function doRerun(stage, step) {
     const plan = await api.rerunPlan(runId, stageName, stepName);
     const items = plan.downstream || [];
     const shown = items.slice(0, 12);
-    const body = h('div',
-      h('div', t('Rerun {p0} / {p1} and reset {p2} downstream steps.', { p0: stageName, p1: stepName, p2: items.length })),
-      items.length
-        ? h('div.mono', { style: { marginTop: '10px', fontSize: '12px', lineHeight: '1.7' } },
+    let mode = 'all';
+
+    const list = items.length
+      ? h('div.mono', { style: { marginTop: '8px', fontSize: '12px', lineHeight: '1.7' } },
           ...shown.map((d) => h('div', `· ${d.stage} / ${d.step}`)),
-          items.length > shown.length ? h('div.subtle', t('…and {p0} more', { p0: items.length - shown.length })) : null)
-        : h('div.subtle', { style: { marginTop: '8px' } }, t('This step has no downstream dependencies; only it will rerun.')),
-      h('div.subtle', { style: { marginTop: '10px' } }, t('Downstream steps rerun in order; other stages and steps keep their results.')));
-    const yes = await confirmDialog({
+          items.length > shown.length
+            ? h('div.subtle', t('…and {p0} more', { p0: items.length - shown.length }))
+            : null)
+      : null;
+
+    const option = (value, title, desc) => h('label',
+      { style: { display: 'flex', gap: '8px', alignItems: 'flex-start', marginTop: '12px', cursor: 'pointer' } },
+      h('input', {
+        type: 'radio', name: 'rerun-mode', value, checked: value === mode,
+        style: { marginTop: '3px' },
+        onchange: () => { mode = value; syncLabel(); },
+      }),
+      h('div',
+        h('div', { style: { fontWeight: '600' } }, title),
+        h('div.subtle', { style: { fontSize: '12px', marginTop: '2px' } }, desc)));
+
+    const body = h('div',
+      h('div', t('Rerun {p0} / {p1}.', { p0: stageName, p1: stepName })),
+      items.length
+        ? h('div',
+          option('all', t('This step and its {p0} downstream steps', { p0: items.length }),
+            t('Downstream steps rerun in order; their previous results are replaced.')),
+          list,
+          option('only', t('Only this step'),
+            t('Downstream results stay as they are; they may read this step’s new output.')))
+        : h('div.subtle', { style: { marginTop: '8px' } },
+          t('This step has no downstream dependencies; only it will rerun.')));
+
+    const label = () => (mode === 'only'
+      ? t('Rerun 1 step')
+      : t('Rerun {p0}', { p0: items.length ? ` +${items.length}` : '' }));
+
+    let confirmBtn = null;
+    const syncLabel = () => {
+      if (!confirmBtn) return;
+      confirmBtn.textContent = label();
+      confirmBtn.dataset.label = label();
+    };
+
+    const modal = Modal({
       title: t('Rerun step'),
-      message: body,
-      confirmLabel: t('Rerun {p0}', { p0: items.length ? ` +${items.length}` : '' }),
-      kind: 'primary',
-      busyLabel: t('Rerunning…'),
-      onConfirm: () => api.rerunStep(runId, stageName, stepName),
+      body,
+      actions: [
+        { label: t('Cancel'), onClick: ({ close }) => close() },
+        {
+          label: label(), kind: 'primary', busyLabel: t('Rerunning…'),
+          onClick: async ({ close, showError }) => {
+            try {
+              await api.rerunStep(runId, stageName, stepName, mode);
+              close();
+              toast(t('Rerun submitted: {p0} / {p1}', { p0: stageName, p1: stepName }), { kind: 'success' });
+              load();
+            } catch (err) { showError(err.message); }
+          },
+        },
+      ],
     });
-    if (!yes) return;
-    toast(t('Rerun submitted: {p0} / {p1}', { p0: stageName, p1: stepName }), { kind: 'success' });
-    load();
+    confirmBtn = modal.root.querySelector('.modal__foot .btn--primary');
+    syncLabel();
   } catch (err) { toast(err.message, { kind: 'error' }); }
 }
 

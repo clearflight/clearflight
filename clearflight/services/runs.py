@@ -492,34 +492,43 @@ class RunService:
             "count": len(downstream),
         }
 
-    def rerun(self, run_id: str, stage: str, step: str, actor: str = "",
+    def rerun(self, run_id: str, stage: str, step: str, mode: str = "all", actor: str = "",
               request_id: str = "") -> Dict[str, Any]:
-        """Submit a step rerun (including its downstream). Runs asynchronously and returns the
-        impact immediately.
+        """Submit a step rerun. Runs asynchronously and returns the impact immediately.
+
+        `mode` decides the hit set: `all` (default) reruns the step and everything downstream
+        of it, because those steps consumed its output; `only` reruns the step alone and leaves
+        every other result — and approval — as it is.
 
         A rerun also goes through the Control gate (Phase-1 review issue 2): `create` and
         `run_sync` both do, and if rerun did not, "keep an old run -> cancel -> rerun" would be
         an express lane around the policy. The gate evaluates **the definition in the
         snapshot**, which matches what actually executes this time.
         """
+        if mode not in ("all", "only"):
+            raise BadRequest("mode must be 'all' or 'only'")
         run, wf, params, downstream = self._rerun_context(run_id, stage, step)
         self.control.enforce(wf, application_id=self.application_id)
         engine = get_engine()
-        if not engine.submit_rerun(wf, run_id, stage, step, params):
+        include_downstream = mode == "all"
+        if not engine.submit_rerun(wf, run_id, stage, step, params, include_downstream):
             raise Conflict("This run is executing and cannot be rerun")
+        executed = downstream if include_downstream else []
         self.repos.audit.record(
             action="run.rerun", actor=actor, request_id=request_id,
             target_type="run", target_id=run_id,
             application_id=self.application_id,
-            details={"stage": stage, "step": step, "downstream": len(downstream)},
+            details={"stage": stage, "step": step, "mode": mode,
+                     "downstream": len(executed)},
         )
         incr("runs_rerun_requested")
         return {
             "run_id": run_id,
             "accepted": True,
+            "mode": mode,
             "target": {"stage": stage, "step": step},
-            "downstream": [{"stage": s, "step": p} for s, p in sorted(downstream)],
-            "count": len(downstream),
+            "downstream": [{"stage": s, "step": p} for s, p in sorted(executed)],
+            "count": len(executed),
         }
 
     def _rerun_context(self, run_id: str, stage: str, step: str
