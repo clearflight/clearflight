@@ -21,6 +21,7 @@ import hashlib
 import hmac
 import json
 import os
+import threading
 import time
 from typing import Any, Dict, Optional
 
@@ -38,6 +39,7 @@ def _unb64(text: str) -> bytes:
 
 
 _TOKEN_KEY_CACHE: Dict[str, str] = {}
+_TOKEN_KEY_LOCK = threading.Lock()
 
 
 class ClientTokenUnavailable(Exception):
@@ -59,36 +61,46 @@ def _load_token_key() -> str:
     if "key" in _TOKEN_KEY_CACHE:
         return _TOKEN_KEY_CACHE["key"]
 
-    from .config import get_settings
+    with _TOKEN_KEY_LOCK:
+        if "key" in _TOKEN_KEY_CACHE:
+            return _TOKEN_KEY_CACHE["key"]
 
-    s = get_settings()
-    raw = (s.client_token_key or "").strip()
-    if raw:
-        _TOKEN_KEY_CACHE["key"] = raw
-        return raw
+        from .config import get_settings
 
-    path = s.client_token_key_path
-    if path.exists():
-        try:
-            raw = path.read_text(encoding="utf-8").strip()
-        except OSError:
-            raw = ""
+        s = get_settings()
+        raw = (s.client_token_key or "").strip()
         if raw:
             _TOKEN_KEY_CACHE["key"] = raw
             return raw
 
-    key = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(key)
-    except OSError:
-        # Read-only filesystem: the in-memory key still signs for this process; tokens
-        # issued now become invalid on restart, which is safe, just inconvenient.
-        pass
-    _TOKEN_KEY_CACHE["key"] = key
-    return key
+        path = s.client_token_key_path
+        if path.exists():
+            try:
+                raw = path.read_text(encoding="utf-8").strip()
+            except OSError:
+                raw = ""
+            if raw:
+                _TOKEN_KEY_CACHE["key"] = raw
+                return raw
+
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                # Another thread/process created the file first; adopt its key so issued
+                # tokens stay verifiable across every caller in this process.
+                key = path.read_text(encoding="utf-8").strip()
+            else:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(key)
+        except OSError:
+            # Read-only filesystem: the in-memory key still signs for this process; tokens
+            # issued now become invalid on restart, which is safe, just inconvenient.
+            pass
+        _TOKEN_KEY_CACHE["key"] = key
+        return key
 
 
 def reset_token_key_cache() -> None:

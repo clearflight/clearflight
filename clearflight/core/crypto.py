@@ -31,6 +31,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import threading
 from typing import Any, Dict, Optional
 
 from ..core.config import Settings, get_settings
@@ -44,6 +45,7 @@ _KDF_ROUNDS = 200_000
 
 _CACHE: Dict[str, Any] = {}
 _KEY_CACHE: Dict[str, Any] = {}
+_KEY_LOCK = threading.Lock()
 
 
 class CredentialCryptoError(Exception):
@@ -127,15 +129,32 @@ def _read_key_file(path) -> str:
         return fh.read().strip()
 
 
-def _write_key_file(path, key: str) -> None:
-    # 0600: other users on the same host must not be able to read the key file
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+def _write_key_file(path, key: str, overwrite: bool = False) -> bool:
+    # 0600: other users on the same host must not be able to read the key file.
+    # O_EXCL by default so two callers racing to create the file cannot overwrite each
+    # other's key (the loser re-reads the winner's); `overwrite` restores the old
+    # truncate-and-replace behaviour for an explicit rekey.
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if overwrite else os.O_EXCL)
+    try:
+        fd = os.open(str(path), flags, 0o600)
+    except FileExistsError:
+        return False
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(key)
+    return True
 
 
 def _load_key(settings: Optional[Settings] = None) -> Dict[str, Any]:
     """Resolve the current key; on failure returns {"key": "", "source": "", "reason": ...}."""
+    if "key" in _KEY_CACHE:
+        return _KEY_CACHE  # type: ignore[return-value]
+
+    with _KEY_LOCK:
+        return _load_key_locked(settings)
+
+
+def _load_key_locked(settings: Optional[Settings] = None) -> Dict[str, Any]:
+    """Body of _load_key, always under _KEY_LOCK (double-checked by the caller)."""
     if "key" in _KEY_CACHE:
         return _KEY_CACHE  # type: ignore[return-value]
 
@@ -191,7 +210,10 @@ def _load_key(settings: Optional[Settings] = None) -> Dict[str, Any]:
 
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        _write_key_file(path, k)
+        if not _write_key_file(path, k):
+            # Another thread/process created the file first; adopt its key so every caller
+            # in this process converges on one key instead of splitting on two.
+            k = _read_key_file(path)
         out.update(key=k, source="generated")
     except Exception as exc:
         # Read-only filesystem: this process can still encrypt and decrypt, but a restart
@@ -297,7 +319,7 @@ def write_key(key: str, settings: Optional[Settings] = None, force: bool = False
         raise CredentialCryptoError(
             f"{path} already exists; use --force to overwrite (old ciphertext will break)")
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write_key_file(path, key)
+    _write_key_file(path, key, overwrite=True)
     return str(path)
 
 
