@@ -253,6 +253,11 @@ class Settings:
         "notify.email_to", "CLEARFLIGHT_NOTIFY_EMAIL_TO", ""))
     notify_subject_prefix: str = field(default_factory=lambda: cf.as_str(
         "notify.subject_prefix", "CLEARFLIGHT_NOTIFY_SUBJECT_PREFIX", "[clearflight]"))
+    #: Allow webhook notifications to reach private / loopback / link-local addresses.
+    #: Off by default: out-of-the-box the notifier cannot read cloud metadata or probe the
+    #: local subnet. Turn on only for on-premises deployments whose webhook is internal.
+    notify_allow_private: bool = field(default_factory=lambda: cf.as_bool(
+        "notify.allow_private", "CLEARFLIGHT_NOTIFY_ALLOW_PRIVATE", False))
 
     # Reverse proxy: when enabled, rate limiting and audit use the first hop of
     # X-Forwarded-For as the client IP. Off by default -- without a trusted proxy

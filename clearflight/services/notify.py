@@ -27,6 +27,7 @@ from email.message import EmailMessage
 from typing import Any, Dict, List, Optional
 
 from .. import redact
+from ..core import net
 from ..core.config import Settings, get_settings
 from ..core.logging import get_logger
 
@@ -179,14 +180,14 @@ def build_payload(run: Dict[str, Any], wf: Any, event: str,
 
 
 def _post_json(url: str, payload: Dict[str, Any], headers: Dict[str, str],
-               timeout: float = 8.0) -> None:
+               timeout: float = 8.0, allow_private: bool = False) -> None:
     body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST")
     req.add_header("Content-Type", "application/json; charset=utf-8")
-    for k, v in (headers or {}).items():
+    for k, v in net.whitelist_headers(headers).items():
         req.add_header(k, v)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with net.safe_urlopen(req, timeout=timeout, allow_private=allow_private) as resp:
             if resp.status >= 400:
                 raise RuntimeError(f"HTTP {resp.status}")
     except urllib.error.HTTPError as exc:
@@ -256,7 +257,8 @@ def _send_one(target: NotifyTarget, payload: Dict[str, Any], repos: Any,
             if target.channel == "webhook":
                 if not target.url:
                     raise RuntimeError("Webhook target is missing a url")
-                _post_json(target.url, payload, target.headers)
+                _post_json(target.url, payload, target.headers,
+                           allow_private=settings.notify_allow_private)
             elif target.channel == "email":
                 _send_email(target, payload, settings)
             else:

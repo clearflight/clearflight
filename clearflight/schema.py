@@ -613,6 +613,12 @@ class Workflow(BaseModel):
                                  " (allowed: failure/success/recovered)")
             if channel == "webhook" and not item.get("url"):
                 raise ValueError(f"notify[{i}] webhook requires url")
+            if channel == "webhook":
+                from .core import net
+                try:
+                    net.assert_scheme(str(item["url"]))
+                except net.NetPolicyError as exc:
+                    raise ValueError(f"notify[{i}] {exc}") from exc
             if channel == "email" and not item.get("to"):
                 raise ValueError(f"notify[{i}] email requires to")
         return v

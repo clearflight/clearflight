@@ -82,12 +82,16 @@ class NotifyTestCase(unittest.TestCase):
             "notify_on": _s().notify_on,
             "notify_smtp_host": _s().notify_smtp_host,
             "notify_email_to": _s().notify_email_to,
+            "notify_allow_private": _s().notify_allow_private,
         }
         # Clear the global fallback by default so cases do not interfere
         _s().notify_webhook = ""
         _s().notify_smtp_host = ""
         _s().notify_email_to = ""
         _s().notify_on = "failure"
+        # These tests deliver to a loopback HTTPServer; private egress is the point under
+        # test in test_notify_ssrf.py, here it would only break the fixture.
+        _s().notify_allow_private = True
 
     def tearDown(self):
         for k, v in self._orig.items():
