@@ -109,7 +109,10 @@ if [[ ! -x "$APP_DIR/.venv/bin/python" ]]; then
   python3 -m venv "$APP_DIR/.venv"
 fi
 "$APP_DIR/.venv/bin/pip" install -q --upgrade pip
-"$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/requirements.txt"
+# The lock pins exact versions with hashes; --require-hashes makes a tampered or
+# substituted wheel fail the install instead of running. requirements.txt (lower bounds)
+# is the authoring file, never the install file.
+"$APP_DIR/.venv/bin/pip" install -q --require-hashes -r "$APP_DIR/requirements.lock"
 
 # ---------------------------------------------------------------- 4 data and secret
 log "4/6 data directory and runtime config"

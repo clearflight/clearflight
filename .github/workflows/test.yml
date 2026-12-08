@@ -64,8 +64,14 @@ jobs:
           if [ "${{ matrix.python-version }}" = "3.10" ]; then
             pip install -r requirements.txt -r requirements-dev.txt
           else
-            pip install -r requirements.lock -r requirements-dev.txt
+            pip install --require-hashes -r requirements.lock
+            pip install -r requirements-dev.txt
           fi
+      - name: Audit dependencies (CVEs)
+        if: matrix.python-version == '3.11'
+        run: |
+          pip install -q pip-audit
+          pip-audit -r requirements.lock --strict
       - name: Lint (flake8)
         # The whole tree, not just the package: the custom Ansible modules and
         # the tests are code a contributor has to read too.

@@ -8,17 +8,17 @@ HOST="${CLEARFLIGHT_HOST:-127.0.0.1}"
 
 echo "==> Checking dependencies"
 python3 -c "import fastapi, uvicorn, yaml, jinja2, psycopg" 2>/dev/null || {
-  echo "Installing core dependencies…"
-  pip3 install -q -r requirements.txt || {
-    echo
-    echo "pip3 could not install into this Python (on Debian/Ubuntu 3.12+ that is usually"
-    echo "PEP 668, which protects the system interpreter). Use a virtualenv instead:"
-    echo
-    echo "  python3 -m venv .venv && . .venv/bin/activate"
-    echo "  pip install -r requirements.txt"
-    echo "  bash start.sh"
-    exit 1
-  }
+  echo
+  echo "Missing core dependencies. A production service must not reach the network on its"
+  echo "start path, so this script does not install anything. Install once, with pinned"
+  echo "versions and hashes, then start:"
+  echo
+  echo "  python3 -m venv .venv && . .venv/bin/activate"
+  echo "  pip install --require-hashes -r requirements.lock"
+  echo "  bash start.sh"
+  echo
+  echo "(On Debian/Ubuntu 3.12+ this is PEP 668; the venv above is the supported path.)"
+  exit 1
 }
 
 python3 - <<'PY'
