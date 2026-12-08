@@ -163,6 +163,10 @@ notify:
   # Webhook URL for WeCom / DingTalk / Slack
   webhook: ""
 
+  # Allow webhooks to reach private / loopback / link-local addresses (on-premises webhook).
+  # Off by default: the notifier refuses non-public targets unless this is true.
+  allow_private: false
+
   smtp:
     host: ""
     port: 587
