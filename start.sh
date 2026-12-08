@@ -3,6 +3,15 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Operator pre-start hook (optional): sourced so `export` inside it is visible to
+# the service process. A non-zero exit aborts the start (fail-closed).
+HOOK="${CLEARFLIGHT_PRE_START_SCRIPT:-/etc/clearflight/pre-start.sh}"
+if [ -f "$HOOK" ]; then
+    echo "==> clearflight pre-start hook: $HOOK"
+    # shellcheck disable=SC1090
+    . "$HOOK"
+fi
+
 PORT="${CLEARFLIGHT_PORT:-8899}"
 HOST="${CLEARFLIGHT_HOST:-127.0.0.1}"
 
@@ -31,10 +40,6 @@ else:
     print("==> No ansible detected; falling back to the built-in module executor")
     print("    For the real thing: pip3 install ansible-core ansible-runner")
 PY
-
-# Operator pre-start hook (optional): run custom actions before start. A non-zero
-# exit aborts the start — see deploy/run-pre-start.sh for the default path.
-bash deploy/run-pre-start.sh
 
 echo "==> Serving on http://${HOST}:${PORT}"
 exec python3 -m clearflight --host "${HOST}" --port "${PORT}"

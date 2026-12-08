@@ -64,25 +64,27 @@ sudo APP_DIR=/opt/clearflight DATA_DIR=/data/clearflight PORT=8080 ./deploy/inst
 | `CLEARFLIGHT_BACKEND` | `auto` / `ansible` / `local` |
 | `CLEARFLIGHT_DEMOTE` | Whether to drop privileges before executing (true by default; needs the service started as root) |
 | `CLEARFLIGHT_SCHEDULER_ENABLED` | The schedule scheduler; with several replicas, only one instance should have it on |
-| `CLEARFLIGHT_PRE_START_SCRIPT` | Optional path to a pre-start hook (default `/etc/clearflight/pre-start.sh`); run with `bash` before every start/restart |
+| `CLEARFLIGHT_PRE_START_SCRIPT` | Optional path to a pre-start hook (default `/etc/clearflight/pre-start.sh`); sourced (`.`) by `start.sh` before the service starts |
 
 After editing, `systemctl restart clearflight`.
 
 ### Pre-start hook
 
-Every start and restart runs an **optional** hook first, so an operator can bolt on
-environment-specific actions — a migration, a credential/secret refresh, a cache
-warm-up, a health gate — without editing the shipped code.
+`start.sh` and `start_publish.sh` source an **optional** hook before launching the
+service, so an operator can bolt on environment-specific actions — a migration, a
+credential/secret refresh, a cache warm-up, a health gate — without editing the
+shipped code. The hook is **sourced** (`.`), not run as a subprocess, so `export`
+inside it reaches the service process.
 
 ```bash
 cat > /etc/clearflight/pre-start.sh <<'EOF'
 #!/usr/bin/env bash
-set -euo pipefail
-echo "pre-start: warming cache…"
-# curl --fail http://cache.local/warm || true   # best-effort step
+echo "pre-start: refreshing credentials…"
+export CLEARFLIGHT_DB_URL="$(vault read -field=dsn secret/clearflight)"   # reaches the service
+# curl --fail http://cache.local/warm || true                              # best-effort step
 EOF
 
-systemctl restart clearflight        # hook runs, then the service starts
+./start.sh        # hook is sourced, then the service starts
 ```
 
 Rules (all deliberate, fail-closed):
@@ -90,7 +92,7 @@ Rules (all deliberate, fail-closed):
 | Situation | Result |
 | --- | --- |
 | No hook file | Start proceeds normally (nothing to do) |
-| Hook file present | Run with `bash` — **no `chmod +x` needed** |
+| Hook file present | Sourced with `.` — `export` reaches the service; no `chmod +x` needed |
 | Hook exits non-zero | The start is **aborted**; a broken hook is never silently ignored |
 
 For a best-effort step inside the hook, append `|| true`. Point the hook at a
@@ -98,9 +100,11 @@ different file with `CLEARFLIGHT_PRE_START_SCRIPT` in `/etc/clearflight/env`.
 
 The hook lives **outside** the deployed code on purpose: `install.sh` rsyncs with
 `--delete`, so a file edited under `/opt/clearflight` would be wiped on the next
-upgrade. `/etc/clearflight/pre-start.sh` survives upgrades. The same hook runs for
-every start method — systemd, `./start.sh`, and `./start_publish.sh` — through the
-single wrapper `deploy/run-pre-start.sh`.
+upgrade. `/etc/clearflight/pre-start.sh` survives upgrades.
+
+> Note: the hook is **not** run by the systemd unit. systemd's `ExecStartPre` runs a
+> separate process whose `export`s never reach `ExecStart`. If you start through
+> systemd and need the hook, point `ExecStart` at `start.sh` (which sources it).
 
 ### The two keys
 

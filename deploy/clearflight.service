@@ -16,10 +16,6 @@ Type=simple
 User=@SERVICE_USER@
 WorkingDirectory=@APP_DIR@
 EnvironmentFile=@ENV_FILE@
-; Optional operator hook run before every start/restart (migrations, credential
-; refresh, cache warm-up, ...). Absent -> skipped; present but failing -> the start
-; is aborted. The hook itself lives outside the deployed code: see run-pre-start.sh.
-ExecStartPre=@APP_DIR@/deploy/run-pre-start.sh
 ExecStart=@APP_DIR@/.venv/bin/python -m clearflight --host @HOST@ --port @PORT@
 
 Restart=on-failure
