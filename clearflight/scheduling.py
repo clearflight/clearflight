@@ -58,6 +58,9 @@ TICK_SECONDS = 1.0
 RENEW_EVERY = 10
 #: How often to look for abandoned runs. Full scan of the active set, so not every tick.
 RECOVER_EVERY = 30
+#: How often to drop long-idle rate-limit buckets (in ticks, ~1s each). Cheap enough to run
+#: once a minute, frequent enough that the buckets cannot pile up unbounded.
+SWEEP_EVERY = 60
 
 
 class RunScheduler:
@@ -120,8 +123,27 @@ class RunScheduler:
         self._stats["ticks"] = self._ticks
         if self._ticks % RECOVER_EVERY == 0:
             self.recover()
+        if self._ticks % SWEEP_EVERY == 0:
+            self._sweep_rate_limiters()
         self._expire_gates()
         self._dispatch()
+
+    def _sweep_rate_limiters(self) -> None:
+        # Imported lazily: `api.deps` pulls in the FastAPI dependency graph, which is not
+        # needed by the scheduler itself and would otherwise couple the two modules at import
+        # time (and risk a cycle through the services).
+        try:
+            from .api.deps import sweep_rate_limiters
+        except Exception as exc:   # noqa: BLE001 - housekeeping must never kill the tick
+            _log.warning("rate-limit sweep unavailable: %s", exc)
+            return
+        try:
+            dropped = sweep_rate_limiters()
+        except Exception as exc:   # noqa: BLE001
+            _log.warning("rate-limit sweep failed: %s", exc)
+            return
+        if dropped:
+            _log.debug("rate-limit sweep dropped %s idle bucket(s)", dropped)
 
     # ------------------------------------------------------------ expiry
 

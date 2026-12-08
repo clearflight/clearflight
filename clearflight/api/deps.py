@@ -30,6 +30,15 @@ _RUN_LIMITER = RateLimiter(limit=30, window=60.0)
 _LOGIN_LIMITER = RateLimiter(limit=60, window=60.0)
 _LOGIN_USER_LIMITER = RateLimiter(limit=10, window=60.0)
 
+#: Every limiter in the process. `sweep_rate_limiters()` walks this so a long-lived service
+#: does not accumulate one bucket per client key it has ever seen (a slow memory leak).
+_ALL_LIMITERS = (_WRITE_LIMITER, _RUN_LIMITER, _LOGIN_LIMITER, _LOGIN_USER_LIMITER)
+
+
+def sweep_rate_limiters(max_idle: float = 600.0) -> int:
+    """Drop long-idle rate-limit buckets. Called periodically by the run scheduler."""
+    return sum(limiter.sweep(max_idle) for limiter in _ALL_LIMITERS)
+
 
 def get_s() -> Settings:
     return get_settings()

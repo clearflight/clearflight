@@ -72,6 +72,26 @@ class TestLoginRateLimit(unittest.TestCase):
                 api_deps.rate_limit_login("10.0.0.3", f"u{i}")
 
 
+class TestRateLimitSweep(unittest.TestCase):
+    """The per-client buckets must not live forever: the scheduler sweeps idle ones (N-08)."""
+
+    def setUp(self):
+        for limiter in api_deps._ALL_LIMITERS:
+            limiter.reset()
+
+    def tearDown(self):
+        for limiter in api_deps._ALL_LIMITERS:
+            limiter.reset()
+
+    def test_sweep_rate_limiters_drops_idle_buckets(self):
+        api_deps._WRITE_LIMITER.check("client-a")
+        self.assertIn("client-a", api_deps._WRITE_LIMITER._hits)
+
+        dropped = api_deps.sweep_rate_limiters(max_idle=0.0)
+        self.assertGreaterEqual(dropped, 1)
+        self.assertNotIn("client-a", api_deps._WRITE_LIMITER._hits)
+
+
 class TestAuditActor(unittest.TestCase):
     """The audit actor must be the logged-in identity, not a client-supplied header."""
 
