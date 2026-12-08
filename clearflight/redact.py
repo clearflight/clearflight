@@ -16,6 +16,7 @@ Lifecycle: register when a run starts, clear in _safe_run's finally block.
 from __future__ import annotations
 
 import copy
+import logging
 import threading
 from typing import Any, Dict, Iterable, List
 
@@ -25,10 +26,19 @@ MASK = "********"
 # logs harder to read, and such values are not worth the collateral damage
 MIN_LEN = 8
 MAX_VALUES_PER_RUN = 200
-MAX_RUNS = 64
+#: Must stay well above execution.queue_max (default 64) so a full queue can never evict the
+#: redaction table of a run that is still executing or still waiting.
+MAX_RUNS = 256
+
+#: Shown in place of any persisted text once a run registered more secret values than can be
+#: masked. Fail-closed: leaking is not an option, so the output is withheld instead.
+OVERFLOW_SENTINEL = "[redacted: too many secrets to mask safely]"
+
+_log = logging.getLogger("clearflight.redact")
 
 _lock = threading.Lock()
 _REG: Dict[str, List[str]] = {}
+_overflow: set = set()
 
 
 def register(run_id: str, values: Iterable[Any], *, force: bool = False) -> None:
@@ -62,14 +72,22 @@ def register(run_id: str, values: Iterable[Any], *, force: bool = False) -> None
                 bucket.append(s)
         if len(bucket) > MAX_VALUES_PER_RUN:
             del bucket[MAX_VALUES_PER_RUN:]
+            _overflow.add(run_id)
+            _log.error(
+                "run %s registered %d secret values, masking only the first %d; "
+                "its output will be withheld", run_id, len(bucket), MAX_VALUES_PER_RUN)
         # Also evict the oldest run so a long-running service does not accumulate entries
         while len(_REG) > MAX_RUNS:
-            _REG.pop(next(iter(_REG)), None)
+            evicted = next(iter(_REG))
+            _REG.pop(evicted, None)
+            _overflow.discard(evicted)
+            _log.error("redaction table evicted run %s (max %d runs)", evicted, MAX_RUNS)
 
 
 def clear(run_id: str) -> None:
     with _lock:
         _REG.pop(run_id, None)
+        _overflow.discard(run_id)
 
 
 def values_of(run_id: str) -> List[str]:
@@ -87,7 +105,13 @@ def mask_text(run_id: str, text: Any) -> Any:
     if not run_id or not isinstance(text, str) or not text:
         return text
     with _lock:
+        overflowed = run_id in _overflow
         bucket = _REG.get(run_id)
+    if overflowed:
+        # A run that exceeded the mask budget cannot guarantee that every secret is
+        # replaced, so nothing it persists is shown. This is the fail-closed half of the
+        # capacity cap in register(): the error is loud, the leak is impossible.
+        return OVERFLOW_SENTINEL
     if not bucket:
         return text
     out = text
