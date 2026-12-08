@@ -169,6 +169,14 @@ def configure_logging(settings: Optional[Settings] = None, force: bool = False) 
             logging.getLogger(noisy).setLevel(max(level, logging.WARNING))
         _CONFIGURED = True
 
+        # DEBUG logging is a footgun in a secrets-bearing service: exception tracebacks and
+        # the fuller request detail it enables can expose credentials, tokens and step output.
+        # The operator chose it, so we do not refuse -- but a warning must be unmissable.
+        if level <= logging.DEBUG:
+            root.warning(
+                "CLEARFLIGHT_LOG_LEVEL=DEBUG is enabled; logs may contain secrets, tokens and "
+                "credential material. Use INFO or WARNING outside of troubleshooting.")
+
 
 def get_logger(name: str) -> logging.Logger:
     if not _CONFIGURED:
