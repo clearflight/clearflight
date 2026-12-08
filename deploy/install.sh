@@ -200,6 +200,11 @@ CLEARFLIGHT_DEMOTE=true
 
 # Schedule scheduler: enable on only one instance when running multiple replicas
 CLEARFLIGHT_SCHEDULER_ENABLED=true
+
+# Optional pre-start hook: run with bash before every start/restart. A non-zero
+# exit aborts the start (fail-closed). See deploy/run-pre-start.sh for the default
+# path and how to point it at your own script.
+#CLEARFLIGHT_PRE_START_SCRIPT=/etc/clearflight/pre-start.sh
 EOF
   chmod 600 "$ENV_FILE"
   log "    wrote $ENV_FILE (configuration only)"
@@ -253,6 +258,7 @@ Common commands
   journalctl -u clearflight -f
   Change config: $ENV_FILE  ->  systemctl restart clearflight
   Data directory: $DATA_DIR
+  Pre-start hook: create /etc/clearflight/pre-start.sh to run before every start
 
 To expose it externally, configure a reverse proxy as shown in deploy/nginx.conf.example
 (keep its access-log suppression, otherwise session tokens in SSE / download URLs leak into access_log).

@@ -32,5 +32,9 @@ else:
     print("    For the real thing: pip3 install ansible-core ansible-runner")
 PY
 
+# Operator pre-start hook (optional): run custom actions before start. A non-zero
+# exit aborts the start — see deploy/run-pre-start.sh for the default path.
+bash deploy/run-pre-start.sh
+
 echo "==> Serving on http://${HOST}:${PORT}"
 exec python3 -m clearflight --host "${HOST}" --port "${PORT}"
