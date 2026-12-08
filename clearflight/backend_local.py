@@ -630,7 +630,11 @@ def _lineinfile_module(args: Dict[str, Any], ctx: ExecContext) -> ModuleResult:
     if regexp:
         import re
 
-        pat = re.compile(regexp)
+        try:
+            pat = re.compile(regexp)
+        except re.error as exc:
+            return ModuleResult(failed=True, rc=1,
+                                msg=f"invalid regexp: {exc}")
         for i, l in enumerate(lines):
             if pat.search(l):
                 lines[i] = line

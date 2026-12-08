@@ -34,6 +34,27 @@ RULE_TYPES = (
 
 SEVERITIES = ("error", "warn")
 
+#: A user-controlled regex must be bounded: the standard `re` module has no timeout, so a
+#: catastrophic pattern stalls the worker that evaluates it. The length cap and the
+#: nested-quantifier guard reject the shapes that explode exponentially (N-06).
+MAX_REGEX_LEN = 200
+#: A quantified group whose body itself carries a quantifier or an alternation -- `(a+)+`,
+#: `(.*)*`, `(a|aa)+` -- is the canonical exponential-backtracking shape. `(a|b)+` is also
+#: refused: the false positive is harmless (no sane rule needs it) and the false negative
+#: would hang a worker.
+_NESTED_QUANTIFIER = re.compile(r"\([^()]*(?:[+*]|\|)[^()]*\)\s*[+*]")
+
+
+def _check_regex_safe(pattern: str) -> None:
+    """Raise ValueError on a regex that is too long or shaped to backtrack exponentially."""
+    if len(pattern) > MAX_REGEX_LEN:
+        raise ValueError(f"regex pattern too long (max {MAX_REGEX_LEN} characters)")
+    if _NESTED_QUANTIFIER.search(pattern):
+        raise ValueError(
+            "regex pattern contains a nested quantifier, e.g. (a+)+, which can backtrack "
+            "exponentially; rewrite it without nesting a quantifier inside a quantified group")
+
+
 #: Keys allowed inside a rule (a mistyped field name must be reported immediately rather than
 #: silently ignored -- silent ignoring makes the administrator believe the rule is in effect
 #: while not a single thing is checked)
@@ -105,8 +126,9 @@ def _match_text(value: str, pattern: str, mode: str = "exact") -> bool:
         return True
     if mode == "regex":
         try:
-            return re.search(pattern, value) is not None
-        except re.error:
+            _check_regex_safe(pattern)
+            return re.search(pattern, value[:10000]) is not None
+        except (re.error, ValueError):
             return False
     if mode == "contains":
         return pattern in value
@@ -419,8 +441,11 @@ def lint_rules(rules: Any) -> List[str]:
                 if isinstance(pat, str) and pat:
                     try:
                         re.compile(pat)
+                        _check_regex_safe(pat)
                     except re.error as exc:
                         errors.append(f"{tag} {key} is not a valid regex: {exc}")
+                    except ValueError as exc:
+                        errors.append(f"{tag} {key} is not a safe regex: {exc}")
 
         for key in ("min", "max"):
             if rule.get(key) is not None:
