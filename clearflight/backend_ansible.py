@@ -574,8 +574,9 @@ def _finish(runner, events: List[Dict[str, Any]], started: float, ctx: ExecConte
         out = ""
         try:
             out = runner.stdout.read() if getattr(runner, "stdout", None) else ""
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.debug("cannot read runner stdout for the fallback result: %s", exc)
+            out = ""
         return ModuleResult(
             rc=rc,
             stdout=str(out)[-get_settings().max_output_bytes:],

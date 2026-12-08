@@ -110,8 +110,8 @@ class ExecContext:
                 entry = pwd.getpwnam(self.run_user)
                 kw.setdefault("group", entry.pw_gid)
                 kw["extra_groups"] = os.getgrouplist(self.run_user, entry.pw_gid)
-            except Exception:      # unknown user / no group database: leave the old behaviour
-                pass
+            except Exception as exc:      # unknown user / no group database: leave the old behaviour
+                _log.debug("cannot resolve groups for run user %r: %s", self.run_user, exc)
         return kw
 
     def log(self, line: str, stream: str = "stdout") -> None:
