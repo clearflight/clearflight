@@ -70,11 +70,12 @@ After editing, `systemctl restart clearflight`.
 
 ### Pre-start hook
 
-`start.sh` and `start_publish.sh` source an **optional** hook before launching the
-service, so an operator can bolt on environment-specific actions — a migration, a
-credential/secret refresh, a cache warm-up, a health gate — without editing the
-shipped code. The hook is **sourced** (`.`), not run as a subprocess, so `export`
-inside it reaches the service process.
+Every start path sources an **optional** hook before launching the service, so an
+operator can bolt on environment-specific actions — a migration, a credential/secret
+refresh, a cache warm-up, a health gate — without editing the shipped code. The hook
+is **sourced** (`.`), not run as a subprocess, so `export` inside it reaches the
+service process. The systemd unit runs `start.sh` as its `ExecStart`, and
+`start_publish.sh` does the same for the platform/container entry point.
 
 ```bash
 cat > /etc/clearflight/pre-start.sh <<'EOF'
@@ -102,9 +103,9 @@ The hook lives **outside** the deployed code on purpose: `install.sh` rsyncs wit
 `--delete`, so a file edited under `/opt/clearflight` would be wiped on the next
 upgrade. `/etc/clearflight/pre-start.sh` survives upgrades.
 
-> Note: the hook is **not** run by the systemd unit. systemd's `ExecStartPre` runs a
-> separate process whose `export`s never reach `ExecStart`. If you start through
-> systemd and need the hook, point `ExecStart` at `start.sh` (which sources it).
+> Note: the systemd unit sets `ExecStart=…/start.sh`, so the hook also runs on
+> `systemctl start` / `restart`. `ExecStartPre` was deliberately **not** used — it runs
+> a separate process whose `export`s never reach `ExecStart`.
 
 ### The two keys
 

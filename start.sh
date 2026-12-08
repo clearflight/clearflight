@@ -12,11 +12,19 @@ if [ -f "$HOOK" ]; then
     . "$HOOK"
 fi
 
+# Python interpreter: the deployed venv (systemd production) when present, else the
+# system interpreter (quick local trial).
+if [ -x ".venv/bin/python" ]; then
+    PY=".venv/bin/python"
+else
+    PY="python3"
+fi
+
 PORT="${CLEARFLIGHT_PORT:-8899}"
 HOST="${CLEARFLIGHT_HOST:-127.0.0.1}"
 
 echo "==> Checking dependencies"
-python3 -c "import fastapi, uvicorn, yaml, jinja2, psycopg" 2>/dev/null || {
+"$PY" -c "import fastapi, uvicorn, yaml, jinja2, psycopg" 2>/dev/null || {
   echo
   echo "Missing core dependencies. A production service must not reach the network on its"
   echo "start path, so this script does not install anything. Install once, with pinned"
@@ -30,7 +38,7 @@ python3 -c "import fastapi, uvicorn, yaml, jinja2, psycopg" 2>/dev/null || {
   exit 1
 }
 
-python3 - <<'PY'
+"$PY" - <<'PY'
 import importlib.util as u
 # find_spec only resolves the package, it never executes it: importing ansible-core would pull
 # GPL code into this process. See NOTICE.
@@ -42,4 +50,4 @@ else:
 PY
 
 echo "==> Serving on http://${HOST}:${PORT}"
-exec python3 -m clearflight --host "${HOST}" --port "${PORT}"
+exec "$PY" -m clearflight --host "${HOST}" --port "${PORT}"

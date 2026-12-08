@@ -16,7 +16,12 @@ Type=simple
 User=@SERVICE_USER@
 WorkingDirectory=@APP_DIR@
 EnvironmentFile=@ENV_FILE@
-ExecStart=@APP_DIR@/.venv/bin/python -m clearflight --host @HOST@ --port @PORT@
+; start.sh sources the optional pre-start hook (so its `export`s reach the service),
+; picks the deployed venv, then execs the service. Host/port arrive via env so they
+; stay overridable in $ENV_FILE.
+Environment=CLEARFLIGHT_HOST=@HOST@
+Environment=CLEARFLIGHT_PORT=@PORT@
+ExecStart=@APP_DIR@/start.sh
 
 Restart=on-failure
 RestartSec=3s
