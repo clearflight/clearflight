@@ -168,6 +168,15 @@ class RequestContextMiddleware:
                 headers.append((b"x-content-type-options", b"nosniff"))
                 headers.append((b"x-frame-options", b"SAMEORIGIN"))
                 headers.append((b"referrer-policy", b"same-origin"))
+                # HSTS only over https: a local HTTP deployment must not be told by its own
+                # browser to refuse HTTP forever.
+                if scope.get("scheme") == "https":
+                    headers.append((b"strict-transport-security",
+                                    b"max-age=31536000; includeSubDomains"))
+                headers.append((b"cross-origin-opener-policy", b"same-origin"))
+                headers.append((b"cross-origin-resource-policy", b"same-origin"))
+                headers.append((b"permissions-policy",
+                                b"camera=(), microphone=(), geolocation=()"))
                 if scope["path"].startswith(API_PREFIX):
                     # API answers are per-identity: never let a browser or an intermediary
                     # replay them. Without this a 401 fetched before signing in gets cached and
