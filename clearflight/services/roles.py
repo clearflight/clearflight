@@ -135,13 +135,17 @@ class RoleService:
             raise BadRequest(f"Unknown roles: {', '.join(sorted(unknown))}",
                              details={"unknown": sorted(unknown)})
 
+        previous = member["role"]
         primary = ROLE_ADMIN if ROLE_ADMIN in wanted else ROLE_DEVELOPER
-        if (member["role"] == ROLE_ADMIN and primary != ROLE_ADMIN
+        # Granting admin is a privilege escalation: the audit trail must say so explicitly so
+        # an operator can find every promotion at a glance instead of diffing two role lists.
+        escalated = previous != ROLE_ADMIN and primary == ROLE_ADMIN
+        if (previous == ROLE_ADMIN and primary != ROLE_ADMIN
                 and self.repos.members.count_admins(self.application_id, user_id) == 0):
             raise Conflict("This is the last administrator of the application and cannot be "
                            "demoted")
 
-        if member["role"] != primary:
+        if previous != primary:
             self.repos.members.update_role(self.application_id, user_id, primary)
         # admin / developer are expressed by the primary role column, not duplicated into
         # member_roles
@@ -157,5 +161,6 @@ class RoleService:
             target_type="application_member",
             target_id=f"{self.application_id}/{user_id}",
             details={"application_id": self.application_id, "user_id": user_id,
-                     "roles": final})
+                     "previous": previous, "roles": final,
+                     "escalated": escalated})
         return {"user_id": user_id, "roles": final}

@@ -334,6 +334,28 @@ class TestUserApi(unittest.TestCase):
         rest = self.client.get(f"/api/v1/applications/{APP_A}/members", headers=h).json()
         self.assertEqual([m["username"] for m in rest], ["admin"])
 
+    def test_member_promotion_is_audited_as_escalation(self):
+        """Granting admin is a privilege escalation and the audit row must say so (N-09)."""
+        h = self.login("admin")
+        # `make_app` seeds the application at the repository layer, which does not create the
+        # built-in admin/developer role rows; the real ApplicationService.create does.
+        repos().roles.ensure_builtin(APP_A)
+        r = self.client.post(f"/api/v1/applications/{APP_A}/members", headers=h,
+                             json={"username": "dev", "role": "developer"})
+        self.assertEqual(r.status_code, 201, r.text)
+        uid = r.json()["user_id"]
+
+        r = self.client.put(f"/api/v1/applications/{APP_A}/members/{uid}/roles", headers=h,
+                            json={"roles": ["admin"]})
+        self.assertEqual(r.status_code, 200, r.text)
+
+        rows = repos().audit.page(limit=20, action="member.roles")["items"]
+        self.assertTrue(rows, "setting member roles must leave an audit entry")
+        details = rows[0]["details"]
+        self.assertTrue(details.get("escalated"), details)
+        self.assertEqual(details.get("previous"), ROLE_DEVELOPER)
+        self.assertIn(ROLE_ADMIN, details.get("roles", []))
+
     def test_cannot_add_unknown_user(self):
         h = self.login("admin")
         r = self.client.post(f"/api/v1/applications/{APP_A}/members", headers=h,
