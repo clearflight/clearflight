@@ -16,3 +16,7 @@ psycopg[binary]>=3.2
 
 # Credential encryption: Fernet (optional; without it credentials are stored in plain text and the UI / API warn about it)
 cryptography>=42.0
+
+# Artifact object store: Google Cloud Storage backend (optional at runtime; the `local`
+# backend needs none of this and the client is imported lazily)
+google-cloud-storage>=2.14

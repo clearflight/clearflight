@@ -64,9 +64,39 @@ sudo APP_DIR=/opt/clearflight DATA_DIR=/data/clearflight PORT=8080 ./deploy/inst
 | `CLEARFLIGHT_BACKEND` | `auto` / `ansible` / `local` |
 | `CLEARFLIGHT_DEMOTE` | Whether to drop privileges before executing (true by default; needs the service started as root) |
 | `CLEARFLIGHT_SCHEDULER_ENABLED` | The schedule scheduler; with several replicas, only one instance should have it on |
+| `CLEARFLIGHT_ARTIFACT_STORE` | Artifact object store: `local` (default) or `gcs` (Google Cloud Storage) |
+| `CLEARFLIGHT_GCS_BUCKET` | The GCS bucket artifacts are uploaded to when `CLEARFLIGHT_ARTIFACT_STORE=gcs` |
+| `CLEARFLIGHT_GCS_PREFIX` | Optional prefix inside the bucket (default: none — objects land under `artifacts/<run>/…`) |
 | `CLEARFLIGHT_PRE_START_SCRIPT` | Optional path to a pre-start hook (default `/etc/clearflight/pre-start.sh`); sourced (`.`) by `start.sh` before the service starts |
 
 After editing, `systemctl restart clearflight`.
+
+### Artifact object store
+
+Artifacts are files a workflow declares with `artifacts:` (build outputs, reports, logs).
+By default they live on the local disk under `$CLEARFLIGHT_DATA_DIR/runs/<run>/artifacts`.
+Set `CLEARFLIGHT_ARTIFACT_STORE=gcs` to move the bytes to a Google Cloud Storage bucket
+instead — the metadata rows stay in PostgreSQL either way.
+
+```bash
+CLEARFLIGHT_ARTIFACT_STORE=gcs
+CLEARFLIGHT_GCS_BUCKET=my-artifacts          # bucket name (no gs://)
+#CLEARFLIGHT_GCS_PREFIX=prod                  # optional: objects land under prod/artifacts/<run>/…
+```
+
+- **Upload**: each collected file is copied to the bucket when the step/stage finishes.
+  A failed upload skips that file (and logs it) rather than recording metadata whose bytes
+  are missing — the artifact list never points at a file that is not there.
+- **Download / preview**: the service streams the object back through the application
+  (run ownership is checked), so the bucket stays private and no URL signing IAM is needed.
+- **Local copy**: a copy is kept under the data directory as a read cache; it is **not** the
+  source of truth once `gcs` is selected.
+- **Credentials**: Application Default Credentials — set `GOOGLE_APPLICATION_CREDENTIALS` to
+  a service-account JSON file, or rely on GCE metadata / GKE Workload Identity. Nothing
+  credential-shaped is read from `clearflight`'s own config.
+
+The bucket needs no public access; the service account only needs `storage.objects.create`,
+`get` and `delete` on the bucket (or a narrower prefix).
 
 ### Pre-start hook
 

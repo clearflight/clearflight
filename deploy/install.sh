@@ -201,6 +201,14 @@ CLEARFLIGHT_DEMOTE=true
 # Schedule scheduler: enable on only one instance when running multiple replicas
 CLEARFLIGHT_SCHEDULER_ENABLED=true
 
+# Artifact object store: local (default) or gcs (Google Cloud Storage). With gcs the
+# collected files are uploaded to the bucket and downloaded back through the service; a
+# local copy is kept as a read cache. Credentials come from Application Default
+# Credentials (GOOGLE_APPLICATION_CREDENTIALS / GCE metadata / Workload Identity).
+#CLEARFLIGHT_ARTIFACT_STORE=local
+#CLEARFLIGHT_GCS_BUCKET=my-artifacts
+#CLEARFLIGHT_GCS_PREFIX=
+
 # Optional pre-start hook: sourced (`.`) by start.sh / start_publish.sh before the
 # service starts, so `export` inside it reaches the service process. A non-zero
 # exit aborts the start (fail-closed).
