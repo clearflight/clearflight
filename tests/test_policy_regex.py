@@ -14,9 +14,16 @@ from clearflight.services import policy
 
 class PolicyRegexTest(unittest.TestCase):
     def test_nested_quantifier_rejected(self):
-        for pat in ("((a+)+)$", "(.*)*", "(a|aa)+", r"(\w+)+\s*$"):
+        for pat in ("((a+)+)$", "(.*)*", "(a|aa)+", r"(\w+)+\s*$",
+                    # Shapes the old text-matching guard let through (R-01):
+                    "((a)+)+b", "(a+){2,}$", "(a{1,3})+$", "(.*a){10}$"):
             with self.assertRaises(ValueError, msg=pat):
                 policy._check_regex_safe(pat)
+
+    def test_plain_group_quantifier_accepted(self):
+        # A quantified group over a character class, e.g. (a|b)+, folds into a linear
+        # character class and must not be refused by the structural walk.
+        policy._check_regex_safe("(a|b)+")
 
     def test_overlong_pattern_rejected(self):
         with self.assertRaises(ValueError):

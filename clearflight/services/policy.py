@@ -19,6 +19,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from ..core.regex_guard import MAX_REGEX_LEN  # noqa: F401  (re-exported for callers/tests)
+from ..core.regex_guard import check_regex_safe as _check_regex_safe
 from ..schema import Step, Workflow, resolve_trigger
 
 #: Supported rule types. Update `lint_rules` and the docs when adding a new type.
@@ -33,27 +35,6 @@ RULE_TYPES = (
 )
 
 SEVERITIES = ("error", "warn")
-
-#: A user-controlled regex must be bounded: the standard `re` module has no timeout, so a
-#: catastrophic pattern stalls the worker that evaluates it. The length cap and the
-#: nested-quantifier guard reject the shapes that explode exponentially (N-06).
-MAX_REGEX_LEN = 200
-#: A quantified group whose body itself carries a quantifier or an alternation -- `(a+)+`,
-#: `(.*)*`, `(a|aa)+` -- is the canonical exponential-backtracking shape. `(a|b)+` is also
-#: refused: the false positive is harmless (no sane rule needs it) and the false negative
-#: would hang a worker.
-_NESTED_QUANTIFIER = re.compile(r"\([^()]*(?:[+*]|\|)[^()]*\)\s*[+*]")
-
-
-def _check_regex_safe(pattern: str) -> None:
-    """Raise ValueError on a regex that is too long or shaped to backtrack exponentially."""
-    if len(pattern) > MAX_REGEX_LEN:
-        raise ValueError(f"regex pattern too long (max {MAX_REGEX_LEN} characters)")
-    if _NESTED_QUANTIFIER.search(pattern):
-        raise ValueError(
-            "regex pattern contains a nested quantifier, e.g. (a+)+, which can backtrack "
-            "exponentially; rewrite it without nesting a quantifier inside a quantified group")
-
 
 #: Keys allowed inside a rule (a mistyped field name must be reported immediately rather than
 #: silently ignored -- silent ignoring makes the administrator believe the rule is in effect

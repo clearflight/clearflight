@@ -29,6 +29,7 @@ from .core.child_env import PASSTHROUGH_ENV as _PASSTHROUGH_ENV
 from .core.child_env import RESERVED_PREFIX as _RESERVED_PREFIX
 from .core.child_env import guard_injection
 from .core.config import get_settings
+from .core.regex_guard import MAX_LINE_LEN, UnsafeRegexError, check_regex_safe
 from .core.security import PathPolicy, SecurityError
 
 _log = logging.getLogger("clearflight.backend.local")
@@ -630,13 +631,19 @@ def _lineinfile_module(args: Dict[str, Any], ctx: ExecContext) -> ModuleResult:
     if regexp:
         import re
 
+        # A `lineinfile` regexp comes from workflow YAML (application members can write
+        # it) and searches arbitrary file lines, so it needs the same structural guard as
+        # policy rules -- not just a syntax check (R-01).
         try:
-            pat = re.compile(regexp)
+            check_regex_safe(regexp)
+        except UnsafeRegexError as exc:
+            return ModuleResult(failed=True, rc=1, msg=f"unsafe regexp: {exc}")
         except re.error as exc:
             return ModuleResult(failed=True, rc=1,
                                 msg=f"invalid regexp: {exc}")
+        pat = re.compile(regexp)
         for i, l in enumerate(lines):
-            if pat.search(l):
+            if pat.search(l[:MAX_LINE_LEN]):
                 lines[i] = line
                 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
                 return ModuleResult(changed=True, data={"path": str(path)})

@@ -370,6 +370,35 @@ def main():
         self.assertFalse(modules.is_custom("debug"))
         self.assertFalse(modules.is_custom(""))
 
+    def test_lineinfile_rejects_dangerous_regexp(self):
+        # R-01: a `lineinfile` regexp comes from workflow YAML, so it needs the same
+        # structural guard as policy rules, not just a syntax check.
+        (self.ws / "conf.txt").write_text("aaaaaa\n", encoding="utf-8")
+        r = backend_local.execute(
+            "lineinfile", {"path": "conf.txt", "regexp": "((a)+)+b", "line": "x"},
+            self._ctx())
+        self.assertTrue(r.failed, r.msg)
+        self.assertIn("unsafe regexp", r.msg)
+
+    def test_lineinfile_rejects_invalid_regexp(self):
+        (self.ws / "conf.txt").write_text("existing\n", encoding="utf-8")
+        r = backend_local.execute(
+            "lineinfile", {"path": "conf.txt", "regexp": "([unclosed", "line": "new"},
+            self._ctx())
+        self.assertTrue(r.failed, r.msg)
+        self.assertIn("invalid regexp", r.msg)
+
+    def test_lineinfile_accepts_plain_regexp(self):
+        f = self.ws / "conf.txt"
+        f.write_text("build-web\n", encoding="utf-8")
+        r = backend_local.execute(
+            "lineinfile",
+            {"path": "conf.txt", "regexp": "^build-.*$", "line": "build-all"},
+            self._ctx())
+        self.assertFalse(r.failed, r.msg)
+        self.assertTrue(r.changed)
+        self.assertIn("build-all", f.read_text(encoding="utf-8"))
+
 
 class TestBackendProbe(unittest.TestCase):
     """The availability probe must not import ansible-core into this process.
