@@ -13,13 +13,17 @@ here, in memory, and travel on the returned records instead of being re-read fro
 """
 from __future__ import annotations
 
+import logging
 import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from . import redact
 from .core.config import Settings, get_settings
+from .core.storage import StoreError, get_artifact_store
 from .repositories import ArtifactRepository, get_repositories
+
+_log = logging.getLogger("clearflight.artifacts")
 
 
 #: Artifact content is scanned for registered credential values before anything is copied.
@@ -186,6 +190,7 @@ def collect(run_id: str, stage_id: Optional[str], step_id: Optional[str],
         return []
     settings = settings or get_settings()
     repos = repos or get_repositories()
+    store = get_artifact_store(settings)
     ws = Path(workspace)
     artifacts_root = Path(settings.artifacts_dir(run_id))
     dest_root = artifacts_root / prefix
@@ -234,8 +239,12 @@ def collect(run_id: str, stage_id: Optional[str], step_id: Optional[str],
                 captured = _capture_text(src, limit)
         try:
             if src.is_file():
-                shutil.copy2(src, dest)
-        except (OSError, shutil.Error):
+                store.put(run_id, str(dest.relative_to(artifacts_root)), src)
+        except (OSError, shutil.Error, StoreError) as exc:
+            # A file that fails to copy/upload is skipped rather than half-recorded: the
+            # metadata row is only written below, so the list never claims a file whose bytes
+            # are missing (fail-closed without aborting the whole batch).
+            _log.warning("artifact %s not collected: %s", src.name, exc)
             continue
         try:
             claimed = label_of.get(str(src.resolve()), "")

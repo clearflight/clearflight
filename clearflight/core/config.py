@@ -100,6 +100,15 @@ class Settings:
     # Data directory
     data_dir: Path = field(default_factory=lambda: cf.as_path(
         "paths.data_dir", "CLEARFLIGHT_DATA_DIR", ROOT / "var"))
+    # Artifact object store: `local` (files under data_dir/runs/<run>/artifacts, the default)
+    # or `gcs` (Google Cloud Storage; a local copy is kept as a read cache). GCS credentials
+    # come from Application Default Credentials, never from this config.
+    artifact_store: str = field(default_factory=lambda: cf.as_str(
+        "storage.backend", "CLEARFLIGHT_ARTIFACT_STORE", "local").lower())
+    gcs_bucket: str = field(default_factory=lambda: cf.as_str(
+        "storage.gcs.bucket", "CLEARFLIGHT_GCS_BUCKET", ""))
+    gcs_prefix: str = field(default_factory=lambda: cf.as_str(
+        "storage.gcs.prefix", "CLEARFLIGHT_GCS_PREFIX", ""))
     # Multi-tenant: the current application (default is `default`). for_application()
     # derives a copy with an app-specific directory.
     app_id: str = "default"

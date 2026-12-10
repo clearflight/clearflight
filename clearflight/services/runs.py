@@ -628,6 +628,22 @@ class RunService:
         except Exception as exc:
             raise NotFound(str(exc)) from exc
 
+    def artifact_stream(self, run_id: str, rel_path: str):
+        """Return ``(fileobj, filename, size)`` for a streaming download.
+
+        The GCS backend streams from the bucket through the application (the run's ownership
+        was already checked), so the bucket is never exposed and no signing IAM is needed.
+        """
+        run_id = safe_run_id(run_id)
+        self._require_run(run_id)
+        repo = self.repos.artifacts
+        if not repo.exists_file(run_id, rel_path):
+            raise NotFound("Artifact file not found")
+        meta = repo.get(run_id, rel_path)
+        name = (meta or {}).get("name") or Path(rel_path).name
+        size = repo.stat_file(run_id, rel_path)
+        return repo.open(run_id, rel_path), name, size
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()

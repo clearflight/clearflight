@@ -410,9 +410,34 @@ def download_artifact(
     path: str = Query(...),
     svc: RunService = Depends(_svc),
 ):
+    rid = safe_run_id(run_id)
+    if svc.settings.artifact_store == "gcs":
+        # Stream from the bucket through the application: run ownership was checked in the
+        # service, the bucket stays private, and no signing IAM is required.
+        from fastapi.responses import StreamingResponse
+
+        fh, name, size = svc.artifact_stream(rid, path)
+        safe_name = str(name).replace('"', "_")
+        headers = {"Content-Disposition": f'attachment; filename="{safe_name}"'}
+        if size is not None:
+            headers["Content-Length"] = str(size)
+
+        def _chunks():
+            try:
+                while True:
+                    chunk = fh.read(1 << 16)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                fh.close()
+
+        return StreamingResponse(_chunks(), media_type="application/octet-stream",
+                                 headers=headers)
+
     from fastapi.responses import FileResponse
 
-    fpath = svc.artifact_file(safe_run_id(run_id), path)
+    fpath = svc.artifact_file(rid, path)
     if not fpath.exists():
         raise NotFound("Artifact file not found")
     return FileResponse(str(fpath), filename=fpath.name)

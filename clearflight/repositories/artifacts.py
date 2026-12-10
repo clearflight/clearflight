@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from ..core.config import Settings
 from ..core.db import ConnectionPool
+from ..core.storage import StoreError, get_artifact_store
 
 ARTIFACT_FIELDS = {
     "id", "run_id", "stage_id", "step_id", "name", "rel_path", "size",
@@ -120,6 +121,7 @@ class ArtifactRepository:
             from ..core.config import get_settings
             settings = get_settings()
         self.settings = settings
+        self.store = get_artifact_store(settings)
 
     # ------------------------------------------------------------ path safety
 
@@ -244,19 +246,33 @@ class ArtifactRepository:
     # ------------------------------------------------------------ reads
 
     def read_text(self, run_id: str, rel_path: str, limit: int = MAX_PREVIEW_BYTES) -> Dict[str, Any]:
-        fpath = self.resolve(run_id, rel_path)
-        if not fpath.exists():
+        size = self.store.size(run_id, rel_path)
+        if size is None:
             raise ArtifactError("Artifact file not found")
-        if fpath.stat().st_size > limit:
-            with fpath.open("r", encoding="utf-8", errors="replace") as fh:
-                head = fh.read(limit)
-            return {"content": head, "truncated": True, "size": fpath.stat().st_size}
         try:
-            text = fpath.read_text(encoding="utf-8")
-            return {"content": text, "truncated": False, "size": fpath.stat().st_size}
+            with self.store.open(run_id, rel_path) as fh:
+                head = fh.read(limit) if size > limit else fh.read()
+        except StoreError as exc:
+            raise ArtifactError(str(exc)) from exc
+        if size > limit:
+            return {"content": head.decode("utf-8", errors="replace"),
+                    "truncated": True, "size": size}
+        try:
+            text = head.decode("utf-8")
+            return {"content": text, "truncated": False, "size": size}
         except UnicodeDecodeError:
             raise ArtifactBinaryError(
                 "This artifact is binary (not UTF-8 text) and cannot be previewed; download it")
+
+    def open(self, run_id: str, rel_path: str) -> Any:
+        """Open a byte stream for streaming download (local file or GCS blob)."""
+        return self.store.open(run_id, rel_path)
+
+    def exists_file(self, run_id: str, rel_path: str) -> bool:
+        return self.store.exists(run_id, rel_path)
+
+    def stat_file(self, run_id: str, rel_path: str) -> Optional[int]:
+        return self.store.size(run_id, rel_path)
 
     # ------------------------------------------------------------ delete
 
@@ -282,12 +298,8 @@ class ArtifactRepository:
         base = self._base(rid)
         for row in rows:
             try:
-                fpath = self.resolve(rid, row["rel_path"])
-            except ArtifactError:
-                continue
-            try:
-                Path(fpath).unlink(missing_ok=True)
-            except OSError:
+                self.store.delete(rid, row["rel_path"])
+            except StoreError:
                 pass
         # Also clean up empty directories so reruns do not leave piles of empty shell folders
         # (the root directory itself is kept)
@@ -301,6 +313,10 @@ class ArtifactRepository:
         return len(rows)
 
     def purge_files(self, run_id: str) -> bool:
+        try:
+            self.store.delete_prefix(run_id)
+        except StoreError:
+            pass
         base = self._base(run_id)
         if base.exists():
             shutil.rmtree(base, ignore_errors=True)
