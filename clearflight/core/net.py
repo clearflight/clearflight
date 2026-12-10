@@ -47,8 +47,13 @@ class NetPolicyError(ValueError):
 
 def _reject_private(ip: str) -> None:
     addr = ip_address(ip)
-    if (addr.is_private or addr.is_loopback or addr.is_link_local
-            or addr.is_reserved or addr.is_multicast or addr.is_unspecified):
+    # `not is_global` is the strict test: it refuses RFC 6598 CGNAT (100.64.0.0/10), the
+    # documentation and benchmarking ranges, and every other non-public space in one
+    # clause, without the blind spot the private/link-local/etc. flags leave around
+    # carrier-grade NAT (R-02). Multicast and reserved stay explicit because their
+    # `is_global` flag is not a reliable public/private signal -- multicast reports True
+    # and NAT64 (64:ff9b::/96) is reserved yet global -- so they must not slip back in.
+    if not addr.is_global or addr.is_multicast or addr.is_reserved:
         raise NetPolicyError(f"refusing a non-public address: {ip}")
 
 

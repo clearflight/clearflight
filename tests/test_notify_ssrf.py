@@ -58,7 +58,11 @@ class NetPolicyUnitTest(unittest.TestCase):
     def test_private_addresses_rejected(self):
         for ip in ("127.0.0.1", "10.0.0.1", "172.16.0.1", "172.31.255.255",
                    "192.168.1.1", "169.254.169.254", "::1", "fe80::1",
-                   "0.0.0.0", "::", "224.0.0.1"):
+                   "0.0.0.0", "::", "224.0.0.1",
+                   # CGNAT and other non-global spaces the old flag test missed (R-02):
+                   "100.64.0.1", "100.127.255.255", "100.100.100.100",
+                   "192.0.2.1", "198.51.100.1", "203.0.113.1", "198.18.0.1",
+                   "64:ff9b::7f00:1", "255.255.255.255"):
             with self.assertRaises(net.NetPolicyError):
                 net._reject_private(ip)
 
