@@ -734,6 +734,33 @@ class TestCredentialsApi(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(self.client.get(f"/api/v1/credentials/{self.NAME}").status_code, 404)
 
+    def test_update_accepts_the_form_payload_with_type(self):
+        """The credential form sends `type` on create and update alike (one shared payload);
+        the update model must accept and ignore it instead of 422ing on extra=forbid."""
+        name = "scm-form-edit"
+        try:
+            r = self.client.post("/api/v1/credentials", json={
+                "name": name, "type": "scm",
+                "inputs": {"username": "git", "password": "tok"},
+            })
+            self.assertEqual(r.status_code, 201, r.text)
+            r = self.client.post(f"/api/v1/credentials/{name}", json={
+                "name": name,
+                "type": "scm",
+                "description": "edited",
+                "inputs": {"username": "git", "password": PLACEHOLDER,
+                           "ssh_key_data": PLACEHOLDER},
+            })
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json()["description"], "edited")
+            # The type is immutable, so the row stays an scm credential.
+            self.assertEqual(r.json()["type_name"], "scm")
+        finally:
+            try:
+                self.client.delete(f"/api/v1/credentials/{name}")
+            except Exception:
+                pass
+
     def test_unknown_field_rejected(self):
         r = self.client.post("/api/v1/credentials", json={
             "name": "http-bad", "type": "api",

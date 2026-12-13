@@ -413,6 +413,24 @@ class TestPersonalCredentialAPI(unittest.TestCase):
         self.assertEqual(r.json()["name"], "api")
         self.assertEqual(r.json()["description"], "renamed")
 
+    def test_update_accepts_the_form_payload_with_type(self):
+        """The credential form sends `type` on create and update alike (one shared payload);
+        the update model must accept and ignore it instead of 422ing on extra=forbid."""
+        self._add(self.alice_t)
+        r = self.client.post("/api/v1/me/credentials/api",
+                             headers=self._h(self.alice_t),
+                             json={
+                                 "name": "api",
+                                 "type": "api",
+                                 "description": "edited",
+                                 "inputs": {"api_url": "https://jira.example.com",
+                                            "api_token": PLACEHOLDER},
+                                 "expires_at": "",
+                             })
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["description"], "edited")
+        self.assertEqual(r.json()["name"], "api")
+
     def test_cannot_edit_another_persons_row(self):
         item = self._add(self.alice_t)
         r = self.client.post("/api/v1/me/credentials/api",

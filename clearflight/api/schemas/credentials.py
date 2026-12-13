@@ -130,6 +130,11 @@ class CredentialUpdateIn(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=64)
     description: Optional[str] = None
     inputs: Optional[Dict[str, Any]] = None
+    #: Accepted and ignored: the credential form sends it (create and update share one
+    #: payload), but a credential's type is immutable once created. Kept here so the form's
+    #: update does not 422 on `extra="forbid"`.
+    type: Optional[str] = Field(None, max_length=64,
+                                description="Ignored: a credential's type cannot change")
 
 
 class MyCredentialCreateIn(BaseModel):
@@ -163,6 +168,10 @@ class MyCredentialUpdateIn(BaseModel):
     description: Optional[str] = None
     inputs: Optional[Dict[str, Any]] = None
     expires_at: Optional[str] = None
+    #: Accepted and ignored: the credential form sends it (create and update share one
+    #: payload), but a personal credential is named after and bound to its type.
+    type: Optional[str] = Field(None, max_length=64,
+                                description="Ignored: a personal credential's type cannot change")
 
 
 class UserCredentialStatusOut(BaseModel):
