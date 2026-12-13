@@ -187,6 +187,67 @@ class TestDiscover(unittest.TestCase):
         self.assertEqual(len(src), 50)
 
 
+class TestInterpreter(unittest.TestCase):
+    """A Python module runs on the service interpreter, whatever its shebang names.
+
+    `#!/usr/bin/python3` is 3.6 on RHEL 7 / Ubuntu 18.04; a module using
+    `from __future__ import annotations` then dies before it starts, while the service itself
+    runs on 3.9+. The shebang names a language, not a binary we should trust.
+    """
+
+    def test_python_shebang_is_replaced_by_the_service_interpreter(self):
+        for shebang in ("/usr/bin/python3", "/usr/local/bin/python3.6", "python3",
+                        "/usr/bin/env python3", "/usr/bin/env python3 -u"):
+            info = modules.ModuleInfo(name="m", kind="python", interpreter=shebang)
+            self.assertEqual(modules.resolve_interpreter(info), sys.executable, shebang)
+
+    def test_python_module_without_a_shebang(self):
+        info = modules.ModuleInfo(name="m", kind="python", interpreter="")
+        self.assertEqual(modules.resolve_interpreter(info), sys.executable)
+
+    def test_shell_shebang_is_honoured(self):
+        info = modules.ModuleInfo(name="m", kind="shell", interpreter="/bin/bash")
+        self.assertEqual(modules.resolve_interpreter(info), "/bin/bash")
+
+    def test_shell_module_without_a_shebang_runs_sh(self):
+        info = modules.ModuleInfo(name="m", kind="shell", interpreter="")
+        self.assertEqual(modules.resolve_interpreter(info), "/bin/sh")
+
+    def test_module_argv_never_starts_the_shebang_binary(self):
+        """The regression: /usr/bin/python3 was executed verbatim, version and all."""
+        info = modules.ModuleInfo(name="m", kind="python", interpreter="/usr/bin/python3")
+        argv = backend_local._module_argv("/tmp/cf_test_m.py",
+                                          modules.resolve_interpreter(info))
+        self.assertEqual(argv, [sys.executable, "/tmp/cf_test_m.py"])
+
+    def test_a_shebang_that_cannot_parse_the_module_is_never_executed(self):
+        """End to end: a "python3" that rejects the module must not be the one that runs it.
+
+        This is the reported failure -- `/usr/bin/python3` older than 3.7 answers
+        `from __future__ import annotations` with "future feature annotations is not defined".
+        The fake interpreter below reproduces exactly that.
+        """
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "python3"
+            fake.write_text("#!/bin/sh\n"
+                            "echo 'SyntaxError: future feature annotations is not defined' >&2\n"
+                            "exit 1\n", encoding="utf-8")
+            fake.chmod(0o755)                      # old code took os.access(X_OK) and ran it
+            write_module("#!%s\n" % fake +
+                         "from __future__ import annotations\n"
+                         "import json\n"
+                         'print(json.dumps({"changed": False, "msg": "ran"}))\n',
+                         name="cf_test_future")
+            info = modules.find("cf_test_future")
+            res = backend_local._run_module_file(
+                info.path, {}, ctx_for(str(SETTINGS.data_dir)),
+                interpreter=modules.resolve_interpreter(info))
+            self.assertFalse(res.failed, res.msg)
+            self.assertEqual(res.msg, "ran")
+
+
 class TestAnsibleLibrary(unittest.TestCase):
     """The module search path reaches ansible through `-M`, never through the environment."""
 
@@ -296,6 +357,23 @@ class TestLocalExecution(unittest.TestCase):
         self.assertTrue(r.changed)
         self.assertEqual(r.msg, "ping")
         self.assertEqual(r.backend, "local")
+
+    def test_ansible_invocation_is_dropped(self):
+        """`AnsibleModule` echoes its arguments, secrets included; `data` is persisted.
+
+        The shim path has no `invocation`, so this only ever showed up once a module found
+        ansible on its interpreter -- which is now always, since modules run on the service's
+        venv. Nothing reads the key, so dropping it keeps both paths identical.
+        """
+        write_module('import json\n'
+                     'print(json.dumps({"changed": False, "msg": "ok", "answer": 1,\n'
+                     '    "invocation": {"module_args": {"token": "S3CRET"}}}))\n',
+                     name="cf_test_invocation")
+        r = backend_local.execute("cf_test_invocation", {}, self._ctx())
+        self.assertFalse(r.failed, r.msg)
+        self.assertNotIn("invocation", r.data)
+        self.assertNotIn("S3CRET", json.dumps(r.data))
+        self.assertEqual(r.data["answer"], 1)
 
     def test_nested_dict_args(self):
         write_module(echo_module(), name="cf_test_echo")

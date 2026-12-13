@@ -27,6 +27,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -193,6 +194,23 @@ def _default_interpreter(kind: str) -> str:
     return sys.executable if kind == "python" else "/bin/sh"
 
 
+#: A python shebang names a *language*, not a binary worth trusting: `/usr/bin/python3` is 3.6
+#: on RHEL 7 and Ubuntu 18.04, 3.10 on 22.04, and `#!/usr/bin/env python3` resolves through the
+#: child's PATH. Both are answered with the service's own interpreter instead.
+_PY_SHEBANG = re.compile(r"^python(?:\d+(?:\.\d+)?)?$")
+
+
+def _names_python(interpreter: str) -> bool:
+    """Whether a shebang selects Python: ``/usr/bin/python3`` or ``/usr/bin/env python3 -u``."""
+    parts = (interpreter or "").split()
+    if not parts:
+        return False
+    prog = parts[0]
+    if os.path.basename(prog) == "env" and len(parts) > 1:
+        prog = parts[1]
+    return bool(_PY_SHEBANG.match(os.path.basename(prog)))
+
+
 def discover_modules(dirs: List[Path]) -> List[ModuleInfo]:
     """Scan module files in the directories (**subdirectories are not recursed**; the file name is
     the module name).
@@ -234,8 +252,19 @@ def discover_modules(dirs: List[Path]) -> List[ModuleInfo]:
 
 
 def resolve_interpreter(info: ModuleInfo) -> str:
-    """Which interpreter the module is actually run with (falls back to the default when the
-    shebang is missing)."""
+    """Which interpreter the module is actually run with.
+
+    A Python module always runs on the service's own interpreter (`sys.executable`). The shebang
+    says "run me with Python"; the path it names says nothing useful -- a distro python3 that
+    predates 3.7 turns `from __future__ import annotations` into "future feature annotations is
+    not defined", even though the service itself runs on 3.9+. The venv also carries the
+    dependencies a module may import. This matches the ansible backend's
+    `ansible_python_interpreter`, so a module behaves the same on both execution paths.
+
+    A non-Python shebang (`/bin/sh`, `/usr/bin/perl`) is honoured as written.
+    """
+    if info.kind == "python" and (not info.interpreter or _names_python(info.interpreter)):
+        return sys.executable
     return info.interpreter or _default_interpreter(info.kind)
 
 

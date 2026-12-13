@@ -836,6 +836,11 @@ def _run_module_file(path: str, args: Dict[str, Any], ctx: ExecContext,
         return ModuleResult(failed=proc_rc != 0, rc=proc_rc,
                             stdout=out, stderr=err, msg=msg, backend="local")
 
+    # `AnsibleModule` echoes its own arguments back under `invocation`, secrets included
+    # (`token`, `password`). Nothing reads it, the shim path has no such key, and whatever
+    # remains in `data` is persisted as the register value -- so a module that happens to find
+    # ansible on its interpreter must not leak an argument list into the run record.
+    data.pop("invocation", None)
     msg = str(data.pop("msg", "") or "")
     failed = bool(data.pop("failed", False)) or proc_rc != 0
     changed = bool(data.pop("changed", False))

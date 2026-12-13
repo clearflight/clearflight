@@ -39,7 +39,8 @@ matched case-sensitively and verbatim: `Clearflight_http_check` will not resolve
 
 Put the file in `modules/` and refresh "System → Modules" to see it (with the three documentation
 blocks rendered, an options table, and examples); no registration, no restart. A new module can be
-copied from `modules/clearflight_hello.py`; the shebang should be the current `sys.executable`.
+copied from `modules/clearflight_hello.py`. For a `.py` module the shebang does not choose the
+runtime — Python modules always run on the service's own interpreter (see the pitfalls below).
 
 ```yaml
 stages:
@@ -73,7 +74,7 @@ stages:
 `modules/clearflight_hello.py` is the template. It has two parts:
 
 ```python
-#!/usr/bin/python3          # 1) the shebang must be an absolute path; #!/usr/bin/env python3 fails
+#!/usr/bin/python3          # 1) ignored for .py: the service runs Python modules on its own interpreter
 
 DOCUMENTATION = """          # 2) three documentation blocks: the UI and the API display these
 module: clearflight_hello
@@ -236,10 +237,11 @@ one shows `********` in the log.
 
 ### Three verified pitfalls
 
-1. **The shebang must be an absolute path.** `#!/usr/bin/env python3` reports
-   `The module interpreter '/usr/bin/env python3' was not found` (rc 127) — ansible looks for the
-   interpreter at exactly the path in the shebang. Use the absolute path of the running interpreter
-   (`sys.executable`).
+1. **A `.py` shebang does not choose the runtime.** Python modules always run on the service's own
+   interpreter (`sys.executable`), whatever the shebang names: `#!/usr/bin/python3` is 3.6 on
+   RHEL 7 / Ubuntu 18.04, where `from __future__ import annotations` fails with "future feature
+   annotations is not defined" although the service itself runs on 3.9+. Shell modules still need a
+   real absolute shebang (`#!/bin/sh`).
 2. **Arguments come from stdin, not argv and not environment variables.** Ansible's `AnsibleModule`
    reads `{"ANSIBLE_MODULE_ARGS": {...}}` from stdin; the built-in executor uses stdin too (with a
    same-named environment variable as a fallback).

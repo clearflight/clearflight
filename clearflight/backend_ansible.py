@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import templating
 from .core.child_env import KEEP_KEYS, guard_injection, inherited_environment
 from .core.config import get_settings
+from .core import toolchain
 from .modules import module_dirs_env
 from .redact import MASK
 from .backend_local import ExecContext, ModuleResult
@@ -370,10 +371,15 @@ def _run(pdd: str, ctx: ExecContext, **kwargs: Any):
     # ansible tasks run as the run user; when CD needs root, use become: true + sudo explicitly.
     run_user = getattr(ctx, "run_user", "") or ""
     if run_user:
-        # After the drop the run user cannot read a root-only interpreter (e.g. /root/.pyenv),
-        # so fall back to the system python
-        py = next((p for p in ("/usr/bin/python3", "/usr/local/bin/python3", "/usr/bin/python")
-                   if os.path.exists(p)), sys.executable)
+        # Prefer the service's own interpreter: it is the version the modules are written
+        # against and it carries their dependencies. Fall back to a system python only when the
+        # run user cannot execute it (a venv under a 0700 home) -- otherwise "whatever
+        # /usr/bin/python3 happens to be" is how a 3.9 code base meets a 3.6 binary, and
+        # `from __future__ import annotations` fails before the module starts.
+        py = sys.executable
+        if toolchain.check_executable(py, run_user):
+            py = next((p for p in ("/usr/bin/python3", "/usr/local/bin/python3", "/usr/bin/python")
+                       if os.path.exists(p)), sys.executable)
         kwargs.setdefault(
             "inventory",
             f"[local]\nlocalhost ansible_connection=local "
@@ -602,7 +608,11 @@ def _finish(runner, events: List[Dict[str, Any]], started: float, ctx: ExecConte
     if status == "canceled":
         failed, msg = True, msg or "Execution canceled"
 
-    data = {k: v for k, v in res.items() if k not in ("stdout", "stderr", "msg")}
+    # `invocation` is ansible echoing the module arguments back, secrets included. It is not
+    # part of the module's result, nothing reads it, and `data` is persisted as the register
+    # value -- so both backends drop it (see backend_local._run_module_file).
+    data = {k: v for k, v in res.items()
+            if k not in ("stdout", "stderr", "msg", "invocation")}
     return ModuleResult(
         rc=int(res.get("rc", rc) or 0),
         stdout=stdout,
