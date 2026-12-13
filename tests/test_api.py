@@ -845,7 +845,7 @@ class TestComponentPipelines(ApiTestCase):
 
     def test_other_application_is_isolated(self):
         """A non-default application must not see, or edit, the default application's component."""
-        app_id = "555555555555501"  # an application id must be 15 digits
+        app_id = "555555555555501"  # an application id is 6-15 digits
         reg = self.client.post("/api/v1/applications", json={"id": app_id, "name": "pipeline application"})
         self.assertIn(reg.status_code, (200, 201, 409), reg.text)
         r = self.client.put("/api/v1/components/pipe-comp/pipelines",

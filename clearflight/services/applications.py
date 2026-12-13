@@ -13,8 +13,8 @@ from .errors import BadRequest, Conflict, NotFound
 
 _log = get_logger("clearflight.services.applications")
 
-# The application ID is user-supplied: 15 digits, globally unique
-APP_ID_RE = re.compile(r"^\d{15}$")
+# The application ID is user-supplied: 6-15 digits, globally unique
+APP_ID_RE = re.compile(r"^\d{6,15}$")
 
 # git ref names disallow these characters (a simplified check-ref-format); besides, a name
 # starting with '-' would be taken by git as a command line option and must be blocked at the
@@ -90,7 +90,7 @@ class ApplicationService:
         app_id = (app_id or "").strip()
         name = (name or "").strip()
         if not APP_ID_RE.match(app_id):
-            raise BadRequest("Application ID must be 15 digits")
+            raise BadRequest("Application ID must be 6-15 digits")
         if not name:
             raise BadRequest("Application name cannot be empty")
         if self.repos.applications.get(app_id):

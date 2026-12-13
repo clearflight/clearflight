@@ -181,7 +181,7 @@ function row(u, me) {
 function appChips(u) {
   const list = u.apps || [];
   if (!list.length) return h('span.subtle', t('No application'));
-  // Name only in the chip: the id is 15 digits and made every chip overflow its cell.
+  // Name only in the chip: the id is 6-15 digits and made every chip overflow its cell.
   // The tooltip still carries name · id · role.
   const label = (a) => `${appLabel(a.id)} · ${a.role}`;
   const shown = list.slice(0, 2);

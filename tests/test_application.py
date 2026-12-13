@@ -11,6 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _pg import create_database  # noqa: E402
 from test_workflow_repo import make_repo  # noqa: E402
 
+from pydantic import ValidationError  # noqa: E402
+
+from clearflight.api.schemas.applications import ApplicationCreateIn  # noqa: E402
 from clearflight.core.config import Settings  # noqa: E402
 from clearflight.core.db import ConnectionPool, migrate  # noqa: E402
 
@@ -55,6 +58,26 @@ def _setup():
     return s, repos
 
 
+class TestApplicationIdSchema(unittest.TestCase):
+    """The API request schema accepts 6-15 digit IDs (mirrors services/applications.py).
+
+    Both layers guard the same rule; this pins the schema side so the two cannot drift.
+    """
+
+    def test_boundaries_accepted(self):
+        for good in ("123456", "123456789012345"):   # 6 and 15 digits
+            self.assertEqual(ApplicationCreateIn(id=good, name="x").id, good)
+
+    def test_out_of_range_rejected(self):
+        for bad in ("12345", "1234567890123456"):    # 5 and 16 digits
+            with self.assertRaises(ValidationError):
+                ApplicationCreateIn(id=bad, name="x")
+
+    def test_non_digits_rejected(self):
+        with self.assertRaises(ValidationError):
+            ApplicationCreateIn(id="12345a", name="x")
+
+
 class TestApplication(unittest.TestCase):
     def setUp(self):
         self.settings, self.repos = _setup()
@@ -73,10 +96,16 @@ class TestApplication(unittest.TestCase):
         self.assertTrue((self.settings.app_dir(a["id"]) / "workflows").exists())
 
     def test_register_invalid_id(self):
-        for bad in ("", "abc", "123", "12345678901234",  # not 15 digits
+        for bad in ("", "abc", "123", "12345",  # fewer than 6 digits
                     "1234567890123456", "12345678901234a"):  # 16 digits / contains a letter
             with self.assertRaises(BadRequest):
                 self.apps.register(bad, "x")
+
+    def test_register_id_boundaries(self):
+        """6 and 15 digits are both accepted; the ID stays a string (leading zeros survive)."""
+        self.assertEqual(self.apps.register("123456", "six")["id"], "123456")
+        self.assertEqual(self.apps.register("001234567890123", "fifteen")["id"],
+                         "001234567890123")
 
     def test_register_duplicate_id_conflict(self):
         self.apps.register(APP_A, "alpha")

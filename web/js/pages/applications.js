@@ -61,7 +61,7 @@ function paint(apps) {
       h('div',
         h('div.page-head__title', h('h2', t('Applications'))),
         PageIntro({
-          desc: t('Like an Ansible Tower project: register an Application (15-digit ID + name); its components, credentials, pipelines and runs are isolated from other applications'),
+          desc: t('Like an Ansible Tower project: register an Application (6-15-digit ID + name); its components, credentials, pipelines and runs are isolated from other applications'),
           details: t('Switching applications swaps to a fully isolated resource view (top right). A new application starts empty,') +
             t('so open Components and create one with "+ New component", or load the example workflows. If the application uses a secret, enter it in the top bar first.'),
         }))),
@@ -75,7 +75,7 @@ function paint(apps) {
       : EmptyState({
         icon: '🏢',
         title: t('No applications registered'),
-        desc: t('Click "+ Register application" to create the first one: a 15-digit Application ID and a name.'),
+        desc: t('Click "+ Register application" to create the first one: a 6-15-digit Application ID and a name.'),
       }));
 }
 
@@ -621,7 +621,7 @@ async function openDelete(a) {
 function openRegister() {
   const err = h('div.field__error');
   const idInput = h('input.input', {
-    placeholder: t('15 digits'),
+    placeholder: t('6-15 digits'),
     maxlength: 15,
     inputmode: 'numeric',
     oninput: (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 15); },
@@ -660,7 +660,7 @@ function openRegister() {
         t('The creator automatically becomes an administrator of this application; add people later from Members.')),
       h('label.field',
         h('span.field__label', 'Application ID',
-          FieldHint(t('15 digits, unique across the service. This ID is permanent.'))),
+          FieldHint(t('6-15 digits, unique across the service. This ID is permanent.'))),
         idInput),
       h('label.field',
         h('span.field__label', t('Application name'),
@@ -694,7 +694,7 @@ function openRegister() {
         onClick: async ({ close }) => {
           const id = idInput.value.trim();
           const name = nameInput.value.trim();
-          if (!/^\d{15}$/.test(id)) { err.textContent = t('Application ID must be 15 digits'); return; }
+          if (!/^\d{6,15}$/.test(id)) { err.textContent = t('Application ID must be 6-15 digits'); return; }
           if (!name) { err.textContent = t('Enter an application name'); return; }
           const repo = repoInput.value.trim();
           if (repo && !branchInput.value.trim()) {

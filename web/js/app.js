@@ -87,7 +87,7 @@ const navGroups = () => [
   {
     title: t('Applications'),
     items: [
-      { name: 'applications', path: '/applications', label: t('Applications'), hint: t('Multi-tenant isolation: register an Application (15-digit ID); resources are scoped to it') },
+      { name: 'applications', path: '/applications', label: t('Applications'), hint: t('Multi-tenant isolation: register an Application (6-15-digit ID); resources are scoped to it') },
     ],
   },
   {

@@ -6,14 +6,14 @@ from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-_APP_ID_RE = re.compile(r"^\d{15}$")
+_APP_ID_RE = re.compile(r"^\d{6,15}$")
 
 
 class ApplicationCreateIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    id: str = Field(..., min_length=15, max_length=15,
-                    description="Application ID (15 digits, globally unique, user supplied)")
+    id: str = Field(..., min_length=6, max_length=15,
+                    description="Application ID (6-15 digits, globally unique, user supplied)")
     name: str = Field(..., min_length=1, max_length=64,
                       description="Application name (unique)")
     secret: str = Field("", max_length=128,
@@ -41,7 +41,7 @@ class ApplicationCreateIn(BaseModel):
     def _check_id(cls, v: str) -> str:
         v = (v or "").strip()
         if not _APP_ID_RE.match(v):
-            raise ValueError("application ID must be 15 digits")
+            raise ValueError("application ID must be 6-15 digits")
         return v
 
     @field_validator("name")
