@@ -18,7 +18,7 @@ from clearflight.engine import Engine, InputError
 from clearflight.repositories.contexts import input_slot
 from clearflight.schema import (InputValidationError, Step, StepInput, Workflow,
                                 coerce_input_value, find_step_by_name, find_step,
-                                validate_input_values)
+                                step_input_to_dict, validate_input_values)
 from clearflight.schema import load_workflow_file
 
 from _harness import SETTINGS, repos, wait_until, write_workflow  # noqa: E402
@@ -146,6 +146,69 @@ class TestStepInputSchema(unittest.TestCase):
     def test_default_must_be_in_choices(self):
         with self.assertRaises(ValueError):
             StepInput(key="x", type="choice", choices=["a"], default="b")
+
+
+class TestStepInputRender(unittest.TestCase):
+    """`step_input_to_dict` renders a string default against the run context.
+
+    This is what pre-fills an approval form with a value computed earlier in the run; a
+    literal default stays a literal, and a template that cannot be rendered degrades to
+    "no default" so the gate never blocks on a missing value.
+    """
+
+    CTX = {
+        "ctx": {
+            "vars": {"app": "sample-app", "base_version": "2.1.0"},
+            "steps": {"bump": {"next_version": "2.1.0", "status": "success"}},
+        },
+        "ver": {"next_version": "2.1.0"},
+        "base_version": "2.1.0",
+    }
+
+    def test_literal_default_untouched(self):
+        spec = step_input_to_dict(StepInput(key="env", type="choice",
+                                            choices=["a", "b"], default="a"))
+        self.assertEqual(spec["value"], "a")
+        self.assertEqual(spec["default"], "a")
+
+    def test_string_default_rendered_from_ctx_steps(self):
+        spec = step_input_to_dict(StepInput(
+            key="version", type="string", default="{{ ctx.steps.bump.next_version }}"),
+            self.CTX)
+        self.assertEqual(spec["value"], "2.1.0")
+        self.assertEqual(spec["default"], "2.1.0")
+
+    def test_string_default_rendered_from_flat_register(self):
+        spec = step_input_to_dict(StepInput(
+            key="version", type="string", default="{{ ver.next_version }}"), self.CTX)
+        self.assertEqual(spec["value"], "2.1.0")
+
+    def test_string_default_rendered_from_ctx_vars(self):
+        spec = step_input_to_dict(StepInput(
+            key="app", type="string", default="{{ ctx.vars.app }}"), self.CTX)
+        self.assertEqual(spec["value"], "sample-app")
+
+    def test_string_default_rendered_from_flat_var(self):
+        spec = step_input_to_dict(StepInput(
+            key="version", type="string", default="{{ base_version }}"), self.CTX)
+        self.assertEqual(spec["value"], "2.1.0")
+
+    def test_undefined_variable_degrades_to_no_default(self):
+        spec = step_input_to_dict(StepInput(
+            key="version", type="string", default="{{ missing }}"), self.CTX)
+        self.assertIsNone(spec["default"])
+        self.assertEqual(spec["value"], "")
+
+    def test_without_ctx_template_stays_literal(self):
+        spec = step_input_to_dict(StepInput(
+            key="version", type="string", default="{{ ver.next_version }}"))
+        self.assertEqual(spec["value"], "{{ ver.next_version }}")
+
+    def test_non_string_defaults_untouched(self):
+        spec = step_input_to_dict(StepInput(key="skip", type="bool", default=False))
+        self.assertIs(spec["value"], False)
+        spec = step_input_to_dict(StepInput(key="n", type="number", default=5))
+        self.assertEqual(spec["value"], 5)
 
 
 class TestInputValidation(unittest.TestCase):

@@ -191,7 +191,8 @@ class RunService:
         target = find_step(wf, stage, step)
         if target is None:
             return []
-        return [step_input_to_dict(s) for s in target.inputs]
+        ctx = self._input_render_context(run_id)
+        return [step_input_to_dict(s, ctx) for s in target.inputs]
 
     def input_forms(self, run_id: str) -> List[Dict[str, Any]]:
         """Every step in the run that declares inputs, plus its submission state (fetched in
@@ -206,6 +207,7 @@ class RunService:
             for row in self.repos.steps.list_by_run(run_id)
             for stage_name in [self._stage_name(run_id, row["stage_id"])]
         }
+        ctx = self._input_render_context(run_id)
         out: List[Dict[str, Any]] = []
         for stage in wf.stages:
             for step in stage.steps:
@@ -215,7 +217,7 @@ class RunService:
                     "stage": stage.name,
                     "step": step.name,
                     "status": status_by_step.get((stage.name, step.name), ""),
-                    "spec": [step_input_to_dict(s) for s in step.inputs],
+                    "spec": [step_input_to_dict(s, ctx) for s in step.inputs],
                     "values": self.repos.contexts.inputs_by_step(
                         run_id, stage.name, step.name),
                 })
@@ -226,6 +228,21 @@ class RunService:
             if st["id"] == stage_id:
                 return st["name"]
         return ""
+
+    def _input_render_context(self, run_id: str) -> Dict[str, Any]:
+        """Template context used to render an input field's default value.
+
+        Mirrors the engine's step variable table closely enough for pre-fill purposes: flat
+        register names at the top level (`{{ ver.next_version }}`) plus the `ctx` / `inputs` /
+        `artifacts` namespaces.
+        """
+        run_id = safe_run_id(run_id)
+        ctx = self.repos.contexts.tree(run_id)
+        variables: Dict[str, Any] = dict(self.repos.contexts.flat(run_id))
+        variables["ctx"] = ctx
+        variables["inputs"] = ctx.get("inputs", {})
+        variables["artifacts"] = ctx.get("artifacts", {})
+        return variables
 
     def _workflow_for_run(self, run_id: str) -> Optional[Workflow]:
         """Look up the workflow definition from the run record: **prefer this run's own

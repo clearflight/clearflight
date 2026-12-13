@@ -58,6 +58,33 @@ stages:
 
 write_workflow(GATED, name="inputs-api")
 
+# A gate whose defaults are templates: they must be rendered against the run context (vars
+# here), so the approval form comes pre-filled. The third field references an undefined step
+# output and must degrade to an empty default rather than fail the form.
+PRERENDER = r"""
+name: inputs-prerender
+vars:
+  base_version: "2.1.0"
+stages:
+  - name: deploy
+    steps:
+      - name: confirm
+        module: command
+        inputs:
+          - key: version
+            type: string
+            default: "{{ ctx.vars.base_version }}"
+          - key: app
+            type: string
+            default: "{{ base_version }}"
+          - key: missing
+            type: string
+            default: "{{ ctx.steps.nope.next_version }}"
+        args: { cmd: "echo v={{ inputs.confirm.version }}" }
+"""
+
+write_workflow(PRERENDER, name="inputs-prerender")
+
 
 class InputsApiCase(unittest.TestCase):
     @classmethod
@@ -98,14 +125,14 @@ class InputsApiCase(unittest.TestCase):
 
     # ------------------------------------------------------------ helpers
 
-    def _start(self) -> str:
+    def _start(self, workflow: str = "inputs-api") -> str:
         """Start a run and return its run_id.
 
         A step with inputs always gates; the other steps in this fixture declare nothing and
         therefore run without a manual trigger.
         """
         r = self.client.post("/api/v1/runs", json={
-            "workflow": "inputs-api",
+            "workflow": workflow,
             "params": {},
         })
         self.assertIn(r.status_code, (200, 201), r.text)
@@ -140,6 +167,21 @@ class TestInputForms(InputsApiCase):
         first = next(f for f in forms if f["step"] == "confirm-release")
         self.assertEqual([s["key"] for s in first["spec"]], ["version", "env"])
         self.assertEqual(first["spec"][1]["value"], "staging")  # default value delivered
+
+    def test_input_defaults_rendered_from_context(self):
+        run_id = self._start(workflow="inputs-prerender")
+        self._await_status(run_id, "confirm", "manual")
+
+        r = self.client.get(f"/api/v1/runs/{run_id}/input-forms")
+        self.assertEqual(r.status_code, 200, r.text)
+        form = next(f for f in r.json() if f["step"] == "confirm")
+        by_key = {s["key"]: s for s in form["spec"]}
+        # ctx.vars.* and the flat var name both pre-fill from the run context
+        self.assertEqual(by_key["version"]["value"], "2.1.0")
+        self.assertEqual(by_key["app"]["value"], "2.1.0")
+        # an undefined step output degrades to "no default", never a template error
+        self.assertEqual(by_key["missing"]["value"], "")
+        self.assertIsNone(by_key["missing"]["default"])
 
     def test_step_inputs_spec_and_values(self):
         run_id = self._start()

@@ -27,6 +27,7 @@ import warnings
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from . import templating
 from .core import toolchain
 from .core.constants import BUILTIN_KEYS, ROLE_NAME_RE
 
@@ -886,19 +887,48 @@ def validate_input_values(inputs: List[StepInput], values: Dict[str, Any]) -> Di
     return out
 
 
-def step_input_to_dict(spec: StepInput) -> Dict[str, Any]:
+def _initial_value(spec: StepInput, default: Any) -> Any:
+    """The form's initial value for a field whose (possibly rendered) default is `default`.
+
+    `default=None` means "no default": fall back to the type's empty value. This mirrors
+    `effective_default` minus its literal-default branch, so a default that was rendered and
+    then dropped does not resurrect the raw template text.
+    """
+    if default is not None:
+        return default
+    if spec.type == "bool":
+        return False
+    if spec.type == "choice":
+        return spec.choices[0] if spec.choices else ""
+    return "" if spec.type == "string" else None
+
+
+def step_input_to_dict(spec: StepInput, ctx: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Serialize a field spec into a dict the frontend can render directly.
 
     `value` is the initial form value (used before submit). The frontend renders widgets from
     it instead of deriving defaults itself, so the rules are not written twice and drift apart.
+
+    When `ctx` is given, a string `default` is rendered against the run context first, so an
+    approval form can be pre-filled with a value computed earlier in the run — e.g.
+    `default: "{{ ctx.steps.bump.next_version }}"`. A template that cannot be rendered (an
+    undefined variable) degrades to "no default" instead of blocking the form. Non-string
+    defaults (numbers, bools) and `choice` defaults are never templates — the load-time check
+    keeps a `choice` default a literal among its options — so they pass through unchanged.
     """
+    default = spec.default
+    if ctx is not None and isinstance(default, str) and templating.is_template(default):
+        try:
+            default = templating.render_value(default, ctx)
+        except templating.UndefinedVariableError:
+            default = None
     return {
         "key": spec.key,
         "label": spec.effective_label(),
         "type": spec.type,
         "required": bool(spec.required),
-        "default": spec.default,
-        "value": spec.effective_default(),
+        "default": default,
+        "value": _initial_value(spec, default),
         "placeholder": spec.placeholder or "",
         "pattern": spec.pattern or "",
         "help": spec.help or "",

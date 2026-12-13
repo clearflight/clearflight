@@ -477,7 +477,7 @@ stages:
 | `label` | string | Form label, defaults to `key` |
 | `type` | string / number / bool / choice | Control type, defaults to `string` |
 | `required` | bool | Required |
-| `default` | any | Default value; a `choice` default must be inside `choices` |
+| `default` | any | Default value; a `choice` default must be inside `choices`. A `string` default may be a template rendered against the run context (e.g. `default: "{{ ctx.steps.bump.next_version }}"`), so the form pre-fills with a value computed earlier in the run; an undefined variable degrades to an empty default |
 | `choices` | list | Only for `choice` |
 | `pattern` | string | Only for `string`; server-side `re.fullmatch` |
 | `placeholder` / `help` | string | Form hints |
