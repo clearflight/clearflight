@@ -136,19 +136,27 @@ fi
 #     `r` on every module and `x` on every directory above it. `mkdir -p` above inherits the
 #     installer's umask, so `umask 027` leaves /opt/clearflight as 0750 and every custom module
 #     fails with "Permission denied" -- while the module list in the UI still looks fine, because
-#     that listing is read by the root service. a+rX fixes the tree without making plain files
-#     executable (X adds `x` to directories only).
+#     that listing is read by the root service.
+#
+# Grant that access to the step user *only* (root:<run gid>, u=rwX,g=rX,o=). Plain `a+rX` would
+# also publish the tree to every other local account, and a readable module is a runnable one:
+# `python3 /opt/clearflight/modules/x.py` works for anybody with `r`, exec bit or not. That is
+# not a privilege escalation (no setuid, and the module runs as whoever started it), but there
+# is no reason to hand out the code either. Writer stays root: the group gets `rX`, never `w`.
 if getent group docker >/dev/null 2>&1; then
   usermod -aG docker "$RUN_USER" && log "    added $RUN_USER to the docker group"
 fi
-chmod 755 "$APP_DIR"          # traverse for the step user; the app code itself is not a secret
+RUN_GID="$(id -g "$RUN_USER")"
+chown root:"$RUN_GID" "$APP_DIR"
+chmod 750 "$APP_DIR"          # root + the step user; nobody else may even traverse it
 if [[ -d "$APP_DIR/modules" ]]; then
-  chmod -R a+rX "$APP_DIR/modules"
+  chown -R root:"$RUN_GID" "$APP_DIR/modules"
+  chmod -R u=rwX,g=rX,o= "$APP_DIR/modules"
   # Prove it rather than assume it: the check runs as the step user, the way the engine does.
   SAMPLE_MODULE="$(find "$APP_DIR/modules" -maxdepth 1 -type f -name '*.py' -print -quit)"
   if [[ -n "$SAMPLE_MODULE" ]] && ! runuser -u "$RUN_USER" -- test -r "$SAMPLE_MODULE"; then
     log "    !! $RUN_USER cannot read $SAMPLE_MODULE -- custom modules will fail with"
-    log "       'Permission denied'. Check every directory above it for 0750/0700."
+    log "       'Permission denied'. Check every directory above it for a missing group read."
   fi
 fi
 [[ -d "$APP_DIR/demo" ]] && chown -R "$RUN_USER":"$RUN_USER" "$APP_DIR/demo"
