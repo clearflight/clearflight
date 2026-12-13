@@ -124,16 +124,32 @@ if ! id "$RUN_USER" >/dev/null 2>&1; then
     && log "    created run user $RUN_USER"
 fi
 
-# What the *step* user can reach. Steps do not run as root (privilege drop), so three things
+# What the *step* user can reach. Steps do not run as root (privilege drop), so four things
 # that "work in my shell" fail silently in a step -- each one only shows up as a non-zero exit
 # code from a shell module, with no hint about permissions:
 #   - docker.sock is root:docker 0660, so a deploy step gets "permission denied" unless the user
 #     is in the docker group;
 #   - the demo project lives under the app dir, and `mvn package` writes target/ -- owner is root;
 #   - a shared Maven repo (/tmp/clearflight-demo-m2 in the example workflow) must be writable, or
-#     every run re-downloads into a read-only directory.
+#     every run re-downloads into a read-only directory;
+#   - custom modules under modules/ are *executed* by that user, not by the service: files need
+#     `r` on every module and `x` on every directory above it. `mkdir -p` above inherits the
+#     installer's umask, so `umask 027` leaves /opt/clearflight as 0750 and every custom module
+#     fails with "Permission denied" -- while the module list in the UI still looks fine, because
+#     that listing is read by the root service. a+rX fixes the tree without making plain files
+#     executable (X adds `x` to directories only).
 if getent group docker >/dev/null 2>&1; then
   usermod -aG docker "$RUN_USER" && log "    added $RUN_USER to the docker group"
+fi
+chmod 755 "$APP_DIR"          # traverse for the step user; the app code itself is not a secret
+if [[ -d "$APP_DIR/modules" ]]; then
+  chmod -R a+rX "$APP_DIR/modules"
+  # Prove it rather than assume it: the check runs as the step user, the way the engine does.
+  SAMPLE_MODULE="$(find "$APP_DIR/modules" -maxdepth 1 -type f -name '*.py' -print -quit)"
+  if [[ -n "$SAMPLE_MODULE" ]] && ! runuser -u "$RUN_USER" -- test -r "$SAMPLE_MODULE"; then
+    log "    !! $RUN_USER cannot read $SAMPLE_MODULE -- custom modules will fail with"
+    log "       'Permission denied'. Check every directory above it for 0750/0700."
+  fi
 fi
 [[ -d "$APP_DIR/demo" ]] && chown -R "$RUN_USER":"$RUN_USER" "$APP_DIR/demo"
 M2_SHARED="${CLEARFLIGHT_DEMO_M2:-/tmp/clearflight-demo-m2}"

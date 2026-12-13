@@ -270,6 +270,7 @@ life), and it can be rotated without touching the database.
 | The page opens but the data never refreshes | Did the proxy turn `proxy_buffering` off for `/events` |
 | Every request is 429 | `CLEARFLIGHT_TRUST_PROXY=1` is not set behind the proxy, so rate limiting counts everything as one IP |
 | A step reports permission denied | The execution user and directory ownership: `ls -ld /var/lib/clearflight`; `CLEARFLIGHT_DEMOTE=false` is for debugging only |
+| A custom module fails with "Permission denied" | The step user cannot read the file or traverse a directory above it: `runuser -u clearflight-runner -- test -r /opt/clearflight/modules/<name>.py`. The module *list* in the UI is read by the root service, so it still looks healthy — `chmod -R a+rX /opt/clearflight/modules` and `chmod 755 /opt/clearflight` |
 | No credential can be decrypted | `CLEARFLIGHT_SECRET_KEY` changed or was lost — use the one from the backup |
 | A client token works on one replica and 401s on another | `CLEARFLIGHT_CLIENT_TOKEN_KEY` is unset or differs: each instance generated its own (`settings.client_token_key_source` shows `generated`) |
 | Schedules never fire | Is `CLEARFLIGHT_SCHEDULER_ENABLED` true; check the effective settings on the System page |
