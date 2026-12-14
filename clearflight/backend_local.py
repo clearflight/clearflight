@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, List, Optional
 import yaml
 
 from . import templating
+from .core import toolchain
 from .core.child_env import PASSTHROUGH_ENV as _PASSTHROUGH_ENV
 from .core.child_env import RESERVED_PREFIX as _RESERVED_PREFIX
 from .core.child_env import guard_injection
@@ -754,6 +755,17 @@ def _run_module_file(path: str, args: Dict[str, Any], ctx: ExecContext,
                      interpreter: str = "") -> ModuleResult:
     """Execute a module file (ansible protocol: args on stdin, JSON on stdout)."""
     argv = _module_argv(path, interpreter)
+    # Judge the interpreter as the *step* user: the service runs as root, so `os.access` says
+    # yes to a venv under a 0750 app dir, and the failure then surfaces only at exec time as a
+    # bare "[Errno 13] Permission denied: '/opt/clearflight/.venv/bin/python'".
+    if ctx.run_user:
+        problem = toolchain.check_executable(argv[0], ctx.run_user)
+        if problem:
+            return ModuleResult(
+                failed=True, rc=126, backend="local",
+                msg=(f"Cannot execute module {path}: its interpreter {argv[0]} {problem}. "
+                     f"Custom modules run as {ctx.run_user} after the privilege drop; "
+                     f"{toolchain.interpreter_hint(argv[0], ctx.run_user)}."))
     workdir = str(ctx.workspace or ".")
     Path(workdir).mkdir(parents=True, exist_ok=True)
     env = _sandbox_env(ctx.env, workdir=workdir, demoted=bool(ctx.run_user))

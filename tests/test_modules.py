@@ -7,9 +7,15 @@ other; CLEARFLIGHT_BACKEND=local is the default and ansible-specific cases are s
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import unittest
 from pathlib import Path
+
+try:                                              # POSIX only: the permission check reads /etc/passwd
+    import pwd
+except ImportError:                               # pragma: no cover - Windows
+    pwd = None  # type: ignore assignment
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -19,6 +25,7 @@ from _harness import (  # noqa: E402
 
 from clearflight import backend_ansible, backend_local, modules  # noqa: E402
 from clearflight.backend_local import ExecContext  # noqa: E402
+from clearflight.core import hostenv  # noqa: E402
 from clearflight.schema import Step  # noqa: E402
 
 # ---------------------------------------------------------------- test module source
@@ -246,6 +253,41 @@ class TestInterpreter(unittest.TestCase):
                 interpreter=modules.resolve_interpreter(info))
             self.assertFalse(res.failed, res.msg)
             self.assertEqual(res.msg, "ran")
+
+    @unittest.skipUnless(hostenv.can_demote() and shutil.which("runuser"),
+                         "needs root + runuser to judge a step user's permission")
+    def test_an_interpreter_the_step_user_cannot_run_is_reported_with_the_fix(self):
+        """A venv under the 0750 app dir is invisible to the step user.
+
+        The service runs as root, so `os.access` says the interpreter is fine and the failure
+        only appeared at exec time as "[Errno 13] Permission denied: '<app>/.venv/bin/python'".
+        The message must name the cure, not just the errno.
+        """
+        import tempfile
+
+        try:
+            gid = pwd.getpwnam("nobody").pw_gid
+        except KeyError:
+            self.skipTest("no 'nobody' account")
+        with tempfile.TemporaryDirectory() as tmp:
+            venv = Path(tmp) / "app" / ".venv"
+            (venv / "bin").mkdir(parents=True)
+            (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+            interp = venv / "bin" / "python"
+            interp.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            interp.chmod(0o755)                 # root, and only root: `app/` is 0700 below
+            write_module(echo_module(), name="cf_test_perm")
+            info = modules.find("cf_test_perm")
+            res = backend_local._run_module_file(
+                info.path, {"msg": "ping"},
+                ctx_for(str(SETTINGS.data_dir), run_user="nobody"),
+                interpreter=str(interp))
+            self.assertTrue(res.failed)
+            self.assertEqual(res.rc, 126)
+            self.assertIn("Cannot execute module", res.msg)
+            self.assertIn("not executable by nobody", res.msg)
+            self.assertIn(f"chown -R root:{gid} {venv}", res.msg)
+            self.assertIn(f"chmod -R u=rwX,g=rX,o= {venv}", res.msg)
 
 
 class TestAnsibleLibrary(unittest.TestCase):

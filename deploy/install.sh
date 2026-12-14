@@ -136,7 +136,11 @@ fi
 #     `r` on every module and `x` on every directory above it. `mkdir -p` above inherits the
 #     installer's umask, so `umask 027` leaves /opt/clearflight as 0750 and every custom module
 #     fails with "Permission denied" -- while the module list in the UI still looks fine, because
-#     that listing is read by the root service.
+#     that listing is read by the root service;
+#   - a python module is started as `<app>/.venv/bin/python <module>`, so the step user must be
+#     able to execute that interpreter *and* read its stdlib/site-packages. A venv created by
+#     the installer is 0755/0750 at best and often 0700 under umask 077; the failure is
+#     "[Errno 13] Permission denied: '/opt/clearflight/.venv/bin/python'" at exec time.
 #
 # Grant that access to the step user *only* (root:<run gid>, u=rwX,g=rX,o=). Plain `a+rX` would
 # also publish the tree to every other local account, and a readable module is a runnable one:
@@ -157,6 +161,20 @@ if [[ -d "$APP_DIR/modules" ]]; then
   if [[ -n "$SAMPLE_MODULE" ]] && ! runuser -u "$RUN_USER" -- test -r "$SAMPLE_MODULE"; then
     log "    !! $RUN_USER cannot read $SAMPLE_MODULE -- custom modules will fail with"
     log "       'Permission denied'. Check every directory above it for a missing group read."
+  fi
+fi
+# The venv is the module interpreter: `resolve_interpreter` runs a .py module on
+# sys.executable, i.e. <app>/.venv/bin/python. Recursing here does not follow the symlinks a
+# venv uses for its python binary, so /usr/bin/python3.x keeps its mode and owner; only the
+# venv's own directories and files are regrouped.
+if [[ -d "$APP_DIR/.venv" ]]; then
+  chown -R root:"$RUN_GID" "$APP_DIR/.venv"
+  chmod -R u=rwX,g=rX,o= "$APP_DIR/.venv"
+  # `test -x` is not enough: an unreadable lib/ passes it and then dies inside python with
+  # "failed to get the Python codec". Start the interpreter for real, as the step user.
+  if ! runuser -u "$RUN_USER" -- "$APP_DIR/.venv/bin/python" -c "import sys" >/dev/null 2>&1; then
+    log "    !! $RUN_USER cannot run $APP_DIR/.venv/bin/python -- python modules will fail"
+    log "       with '[Errno 13] Permission denied'. Check group read on .venv and .venv/bin."
   fi
 fi
 [[ -d "$APP_DIR/demo" ]] && chown -R "$RUN_USER":"$RUN_USER" "$APP_DIR/demo"

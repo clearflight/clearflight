@@ -158,6 +158,28 @@ def check_executable(path: str, run_user: str = "") -> str:
     return ""
 
 
+def interpreter_hint(interp: str, run_user: str) -> str:
+    """An actionable sentence for a step user that cannot reach `interp`.
+
+    A venv lives under the app dir (0750 root:<run gid>), so the usual failure is not the
+    interpreter's own mode but a directory above it. Both backends hit this -- the ansible one
+    falls back to a system python, the local one raises -- so the wording lives here.
+    """
+    root = os.path.dirname(os.path.dirname(interp))
+    gid: Any = "<run gid>"
+    try:
+        import pwd
+
+        gid = pwd.getpwnam(run_user).pw_gid
+    except Exception:                    # Windows, no account database, unknown user
+        pass
+    if root and os.path.isfile(os.path.join(root, "pyvenv.cfg")):
+        return (f"grant it to {run_user}: chown -R root:{gid} {root} && "
+                f"chmod -R u=rwX,g=rX,o= {root}")
+    return (f"grant {run_user} execute access to {interp} and read+traverse access to every "
+            f"directory above it")
+
+
 def tool_dirs(tools: Dict[str, str]) -> List[str]:
     """Directories to put in front of PATH, de-duplicated, in declaration order."""
     dirs: List[str] = []

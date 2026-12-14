@@ -377,9 +377,16 @@ def _run(pdd: str, ctx: ExecContext, **kwargs: Any):
         # /usr/bin/python3 happens to be" is how a 3.9 code base meets a 3.6 binary, and
         # `from __future__ import annotations` fails before the module starts.
         py = sys.executable
-        if toolchain.check_executable(py, run_user):
+        problem = toolchain.check_executable(py, run_user)
+        if problem:
             py = next((p for p in ("/usr/bin/python3", "/usr/local/bin/python3", "/usr/bin/python")
                        if os.path.exists(p)), sys.executable)
+            # Not silent: the fallback is how a 3.9 code base meets a 3.6 binary and fails with
+            # "future feature annotations is not defined", which looks like a module bug.
+            _log.warning("run user %s cannot execute the service interpreter %s (%s); "
+                         "falling back to %s -- modules needing Python 3.7+ may fail there. %s",
+                         run_user, sys.executable, problem, py,
+                         toolchain.interpreter_hint(sys.executable, run_user))
         kwargs.setdefault(
             "inventory",
             f"[local]\nlocalhost ansible_connection=local "
