@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -191,6 +192,61 @@ class TestRunUser(unittest.TestCase):
         self.assertEqual(res.msg, "uid=%d" % uid)
         self.assertEqual(res.data.get("gid"), gid)
         self.assertEqual(res.data.get("args"), {"probe": 1})
+
+    def test_rerun_hands_a_legacy_workspace_to_the_runner(self):
+        """A rerun reuses the previous attempt's workspace. If that workspace is still owned
+        by root (it predates the privilege drop, or the run user changed), the first write
+        from a demoted step fails with Permission denied -- the exact failure seen when the
+        jenkins module tried to create `<workspace>/jenkins`. Rerun must hand the tree over."""
+        s = _settings(RUN_USER)
+        uid, gid = ensure_run_user(s)
+        self.assertIsNotNone(uid)
+        tmp = Path(s.data_dir).parent
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        # The demo tree under /tmp is created 0700 by mkdtemp; the runner needs to traverse it
+        # (the same shape install.sh produces for /var/lib/clearflight).
+        os.chown(tmp, 0, gid)
+        os.chmod(tmp, 0o750)
+        repos = _local_repos(s)
+        wf = load_workflow_dict({
+            "name": "rerun-workspace", "trigger": "auto",
+            "stages": [{"name": "s1", "steps": [{
+                "name": "write",
+                "module": "shell",
+                "args": {
+                    "cmd": "mkdir -p \"$CLEARFLIGHT_WORKSPACE/jenkins\" && "
+                           "echo ok > \"$CLEARFLIGHT_WORKSPACE/jenkins/out.txt\" && id -un",
+                },
+            }]}],
+        })
+        engine = Engine(backend="local", settings=s, repos=repos)
+        try:
+            run = engine.run_sync(wf)
+            step = _step(repos, run["id"], "write")
+            self.assertEqual(step["status"], "success", step.get("message"))
+            self.assertEqual((step.get("stdout") or "").strip(), RUN_USER)
+
+            workspace = Path(s.workspace_dir(run["id"]))
+            # Simulate a workspace created before the privilege drop: everything root-owned.
+            for path in [workspace, *workspace.rglob("*")]:
+                os.chown(path, 0, 0)
+
+            first_finished = step.get("finished_at")
+            self.assertTrue(engine.submit_rerun(wf, run["id"], "s1", "write"))
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                row = _step(repos, run["id"], "write") or {}
+                if row.get("status") == "success" and row.get("finished_at") != first_finished:
+                    break
+                time.sleep(0.1)
+            row = _step(repos, run["id"], "write") or {}
+            self.assertEqual(row.get("status"), "success", row.get("message"))
+            self.assertEqual((row.get("stdout") or "").strip(), RUN_USER)
+            out = workspace / "jenkins" / "out.txt"
+            self.assertTrue(out.is_file())
+            self.assertEqual(out.stat().st_uid, uid)
+        finally:
+            engine.shutdown()
 
     def test_a_python_script_step_runs_end_to_end_as_the_runner(self):
         """The deployment shape for a script step: the module tree is root:runner 750/640, the

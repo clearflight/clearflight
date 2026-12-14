@@ -533,6 +533,54 @@ class Engine:
         except (OSError, LookupError) as exc:
             _log.warning("chown %s -> %s failed: %s", path, self._run_user, exc)
 
+    def _ensure_workspace(self, workspace: Path) -> None:
+        """Make sure the workspace and everything left in it belongs to the run user.
+
+        `_prepare` only chowns the fresh, empty directory. A rerun reuses the workspace from
+        the previous attempt, and a workspace created before privilege drop was enabled (or
+        under a different run user) is still owned by root/an old account. Steps do not run
+        as root, so their first write -- e.g. the jenkins module creating its `jenkins/` log
+        directory -- fails with `Permission denied`. Walk without following symlinks and hand
+        mismatched entries to the run user; the checkout lock-downs (0555 files) are modes,
+        not ownership, and stay intact.
+        """
+        workspace.mkdir(parents=True, exist_ok=True)
+        if not self._run_user:
+            return
+        self._chown(workspace)
+        try:
+            import pwd
+
+            uid = pwd.getpwnam(self._run_user).pw_uid
+        except (KeyError, ImportError):
+            return
+        gid: Optional[int] = None
+        if self._run_group:
+            try:
+                import grp
+
+                gid = grp.getgrnam(self._run_group).gr_gid
+            except (KeyError, ImportError):
+                gid = None
+        failures = 0
+        for dirpath, dirnames, filenames in os.walk(workspace, followlinks=False):
+            for name in [*dirnames, *filenames]:
+                path = os.path.join(dirpath, name)
+                try:
+                    st = os.lstat(path)
+                    if os.path.islink(path):
+                        # The symlink itself is harmless; its target may live outside the
+                        # workspace and must never be touched.
+                        continue
+                    if st.st_uid == uid and (gid is None or st.st_gid == gid):
+                        continue
+                    os.chown(path, uid, gid if gid is not None else -1)
+                except OSError:
+                    failures += 1
+        if failures:
+            _log.warning("could not hand %d workspace entries to %s",
+                         failures, self._run_user)
+
     def _next_seq(self, run_id: str, n: int = 1) -> int:
         """Allocate n contiguous context sequence numbers for a run, returning the first."""
         with self._ctx_lock:
@@ -1255,7 +1303,7 @@ class Engine:
         artifacts = Path(settings.artifacts_dir(run_id))
         artifacts.mkdir(parents=True, exist_ok=True)
         if self._run_user:
-            self._chown(workspace)
+            self._ensure_workspace(workspace)
             self._chown(artifacts)
 
         self._ensure_seq(run_id)
@@ -1915,6 +1963,11 @@ class Engine:
             # removed by retention / deletion: fail loudly, do not silently run an empty shell
             _abort("Workspace has been cleaned up, cannot rerun")
             return
+
+        # A rerun reuses the previous attempt's workspace. If that attempt ran before the
+        # privilege drop was enabled (or under another run user), the tree is not owned by the
+        # account the steps run as; hand it over before running anything.
+        self._ensure_workspace(workspace)
 
         missing_stages = sorted(st for st in by_stage if st not in db_stages)
         if missing_stages:
@@ -2620,6 +2673,12 @@ class Engine:
                   wf: Optional[Workflow] = None,
                   wf_user_creds: Optional[List[str]] = None) -> StepResult:
         step_id = f"{stage_id}-{position}-{step.name}"
+        # Cheap safety net before every attempt: a workspace re-created by another code path
+        # (or left over from an earlier run user) must not surface as Permission denied on a
+        # step's first write. The recursive handover for legacy trees happens in _prepare /
+        # _rerun; here only the root directory itself is checked.
+        if self._run_user:
+            self._chown(workspace)
         if wf is None:
             wf = self._run_workflows.get(run_id)
         self._warn_renamed_ctx(run_id, f"{stage.name}/{step.name}",
