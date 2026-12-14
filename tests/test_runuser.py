@@ -248,6 +248,39 @@ class TestRunUser(unittest.TestCase):
         finally:
             engine.shutdown()
 
+    def test_shallow_handover_fixes_a_root_owned_subdirectory(self):
+        """The per-step safety net: only the root and direct children are scanned, but a
+        mismatch in a child is handed over recursively. This is the path a resumed run (after
+        a restart or an approval) takes -- it never calls _prepare or _rerun, so a leftover
+        root-owned `jenkins/` would still fail the module's first `mkdir`."""
+        s = _settings(RUN_USER)
+        uid, gid = ensure_run_user(s)
+        self.assertIsNotNone(uid)
+        tmp = Path(s.data_dir).parent
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        os.chown(tmp, 0, gid)
+        os.chmod(tmp, 0o750)
+        repos = _local_repos(s)
+        workspace = Path(s.workspace_dir("resume-probe"))
+        workspace.mkdir(parents=True, exist_ok=True)
+        os.chown(workspace, uid, gid)
+        jenkins = workspace / "jenkins"
+        jenkins.mkdir()
+        stale = jenkins / "old" / "build.log"
+        stale.parent.mkdir()
+        stale.write_text("old", encoding="utf-8")
+        for path in (jenkins, stale.parent, stale):
+            os.chown(path, 0, 0)
+        os.chmod(jenkins, 0o755)
+
+        engine = Engine(backend="local", settings=s, repos=repos)
+        try:
+            engine._ensure_workspace(workspace, shallow=True)
+            for path in (workspace, jenkins, stale.parent, stale):
+                self.assertEqual(path.stat().st_uid, uid, str(path))
+        finally:
+            engine.shutdown()
+
     def test_a_python_script_step_runs_end_to_end_as_the_runner(self):
         """The deployment shape for a script step: the module tree is root:runner 750/640, the
         module runs as clearflight-runner, and the checkout and the user script run inside a

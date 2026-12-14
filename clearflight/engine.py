@@ -533,7 +533,7 @@ class Engine:
         except (OSError, LookupError) as exc:
             _log.warning("chown %s -> %s failed: %s", path, self._run_user, exc)
 
-    def _ensure_workspace(self, workspace: Path) -> None:
+    def _ensure_workspace(self, workspace: Path, shallow: bool = False) -> None:
         """Make sure the workspace and everything left in it belongs to the run user.
 
         `_prepare` only chowns the fresh, empty directory. A rerun reuses the workspace from
@@ -543,6 +543,13 @@ class Engine:
         directory -- fails with `Permission denied`. Walk without following symlinks and hand
         mismatched entries to the run user; the checkout lock-downs (0555 files) are modes,
         not ownership, and stay intact.
+
+        With `shallow=True` only the workspace root and its direct children are examined; a
+        direct child that is not owned correctly is handled the same way (a directory is
+        walked recursively, a file is chowned). Every step pays that single `scandir`, which
+        covers the "a leftover subdirectory is root-owned and the step cannot create/write
+        inside it" case without walking a large checkout on every step (recovery after a
+        restart and resumed runs never went through `_prepare`/`_rerun`).
         """
         workspace.mkdir(parents=True, exist_ok=True)
         if not self._run_user:
@@ -562,6 +569,31 @@ class Engine:
                 gid = grp.getgrnam(self._run_group).gr_gid
             except (KeyError, ImportError):
                 gid = None
+
+        def _owned(st: os.stat_result) -> bool:
+            return st.st_uid == uid and (gid is None or st.st_gid == gid)
+
+        if shallow:
+            try:
+                entries = list(os.scandir(workspace))
+            except OSError as exc:
+                _log.warning("could not scan workspace %s: %s", workspace, exc)
+                return
+            for entry in entries:
+                try:
+                    if entry.is_symlink():
+                        continue
+                    st = entry.stat(follow_symlinks=False)
+                    if _owned(st):
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        self._ensure_workspace(Path(entry.path))
+                    else:
+                        os.chown(entry.path, uid, gid if gid is not None else -1)
+                except OSError:
+                    continue
+            return
+
         failures = 0
         for dirpath, dirnames, filenames in os.walk(workspace, followlinks=False):
             for name in [*dirnames, *filenames]:
@@ -572,7 +604,7 @@ class Engine:
                         # The symlink itself is harmless; its target may live outside the
                         # workspace and must never be touched.
                         continue
-                    if st.st_uid == uid and (gid is None or st.st_gid == gid):
+                    if _owned(st):
                         continue
                     os.chown(path, uid, gid if gid is not None else -1)
                 except OSError:
@@ -2673,12 +2705,13 @@ class Engine:
                   wf: Optional[Workflow] = None,
                   wf_user_creds: Optional[List[str]] = None) -> StepResult:
         step_id = f"{stage_id}-{position}-{step.name}"
-        # Cheap safety net before every attempt: a workspace re-created by another code path
-        # (or left over from an earlier run user) must not surface as Permission denied on a
-        # step's first write. The recursive handover for legacy trees happens in _prepare /
-        # _rerun; here only the root directory itself is checked.
+        # Cheap safety net before every attempt: a workspace re-created by another code path,
+        # left over from an earlier run user, or resumed without passing _prepare / _rerun
+        # (restart recovery, approval resume) must not surface as Permission denied on a
+        # step's first write. The root plus its direct children are checked; a mismatch in a
+        # child (e.g. a root-owned `jenkins/`) is handed over recursively.
         if self._run_user:
-            self._chown(workspace)
+            self._ensure_workspace(workspace, shallow=True)
         if wf is None:
             wf = self._run_workflows.get(run_id)
         self._warn_renamed_ctx(run_id, f"{stage.name}/{step.name}",
