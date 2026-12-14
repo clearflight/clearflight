@@ -48,8 +48,17 @@ elif command -v yum >/dev/null 2>&1; then
 else
   die "Unknown package manager: install python3 (with venv) / rsync / curl manually"
 fi
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' \
-  || die "Python 3.9+ required (current $(python3 -V 2>&1))"
+# The venv created below is later executed by the *step* user (resolve_interpreter runs a .py
+# module on sys.executable). A pyenv under /root early in root's PATH would produce a venv that
+# the step user cannot read; prefer the distro interpreter the package manager just installed.
+if [[ -x /usr/bin/python3 ]]; then
+  PYTHON_BIN=/usr/bin/python3
+else
+  PYTHON_BIN="$(command -v python3 || true)"
+fi
+[[ -n "$PYTHON_BIN" ]] || die "python3 not found"
+"$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' \
+  || die "Python 3.9+ required (current $("$PYTHON_BIN" -V 2>&1))"
 
 # Stable toolchain path. Workflows refer to the JDK by absolute path
 # (`env.JAVA_HOME: /opt/clearflight-tools/java`) because a step's shell is not a login shell:
@@ -106,7 +115,7 @@ rsync -a --delete \
 # ---------------------------------------------------------------- 3 deps
 log "3/6 Python dependencies (venv)"
 if [[ ! -x "$APP_DIR/.venv/bin/python" ]]; then
-  python3 -m venv "$APP_DIR/.venv"
+  "$PYTHON_BIN" -m venv "$APP_DIR/.venv"
 fi
 "$APP_DIR/.venv/bin/pip" install -q --upgrade pip
 # The lock pins exact versions with hashes; --require-hashes makes a tampered or
@@ -151,6 +160,10 @@ if getent group docker >/dev/null 2>&1; then
   usermod -aG docker "$RUN_USER" && log "    added $RUN_USER to the docker group"
 fi
 RUN_GID="$(id -g "$RUN_USER")"
+# Steps run as $RUN_USER and chdir into workspaces under $DATA_DIR, so the run group needs
+# traverse (x) on the data dir. It stays root-owned and 0750: no other account can enter.
+chown root:"$RUN_GID" "$DATA_DIR"
+chmod 750 "$DATA_DIR"
 chown root:"$RUN_GID" "$APP_DIR"
 chmod 750 "$APP_DIR"          # root + the step user; nobody else may even traverse it
 if [[ -d "$APP_DIR/modules" ]]; then
@@ -276,7 +289,7 @@ if [[ ! -d /run/systemd/system ]] || ! command -v systemctl >/dev/null 2>&1; the
   cat <<EOF
 
 Start manually (both steps matter: load $ENV_FILE first, otherwise another auto-generated key
-is used and no existing credential can be decrypted; then cd into the code dir, since `-m clearflight` needs the cwd):
+is used and no existing credential can be decrypted; then cd into the code dir, since \`-m clearflight\` needs the cwd):
   set -a; . $ENV_FILE; set +a
   cd $APP_DIR && .venv/bin/python -m clearflight --host $HOST --port $PORT
 
