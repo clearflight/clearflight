@@ -14,7 +14,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _pg import create_database  # noqa: E402
@@ -189,6 +191,91 @@ class TestRunUser(unittest.TestCase):
         self.assertEqual(res.msg, "uid=%d" % uid)
         self.assertEqual(res.data.get("gid"), gid)
         self.assertEqual(res.data.get("args"), {"probe": 1})
+
+    def test_a_python_script_step_runs_end_to_end_as_the_runner(self):
+        """The deployment shape for a script step: the module tree is root:runner 750/640, the
+        module runs as clearflight-runner, and the checkout and the user script run inside a
+        runner-owned workspace.
+
+        The in-process script tests run as root with `_harness` (privilege drop off), and the
+        module probe above bypasses discovery and the workspace. This case connects them.
+        """
+        s = _settings(RUN_USER)
+        s.py_script_allowed_hosts = "file"
+        uid, gid = ensure_run_user(s)
+        self.assertIsNotNone(uid)
+        interp = _runner_python()
+        tmp = Path(s.data_dir).parent
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+
+        # The module tree in the shape install.sh produces.
+        mod_dir = Path(s.module_dirs[0])
+        mod = mod_dir / "clearflight_python_script.py"
+        shutil.copyfile(ROOT / "modules" / "clearflight_python_script.py", mod)
+        os.chown(mod, 0, gid)
+        os.chmod(mod, 0o640)
+        os.chown(mod_dir, 0, gid)
+        os.chmod(mod_dir, 0o750)
+        os.chown(tmp, 0, gid)
+        os.chmod(tmp, 0o750)
+
+        # A local repository the runner can fetch from, holding one script that reports its uid.
+        repo = tmp / "script-repo"
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "scripts" / "whoami.py").write_text(
+            "import os\nprint('uid=%d' % os.getuid())\n", encoding="utf-8")
+        for cmd in (["git", "init", "-q", "-b", "main"],
+                    ["git", "config", "user.email", "t@example.com"],
+                    ["git", "config", "user.name", "t"],
+                    ["git", "add", "-A"],
+                    ["git", "commit", "-qm", "one"]):
+            subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True,
+                             capture_output=True, text=True).stdout.strip()
+        for dirpath, dirnames, filenames in os.walk(repo):
+            os.chown(dirpath, uid, gid)
+            for name in [*dirnames, *filenames]:
+                os.chown(os.path.join(dirpath, name), uid, gid)
+
+        from clearflight.core.config import get_settings, set_settings
+        saved = get_settings()
+        set_settings(s)
+        self.addCleanup(set_settings, saved)
+
+        wf = load_workflow_dict({
+            "name": "demote-py-script", "trigger": "auto",
+            "stages": [{"name": "s1", "steps": [{
+                "name": "script",
+                "module": "clearflight_python_script",
+                "args": {
+                    "repo": f"file://{repo}",
+                    "ref": sha,
+                    "script": "scripts/whoami.py",
+                    # The test host's unprivileged account has no CAP_SYS_ADMIN and cannot
+                    # create unprivileged user namespaces, so the mount namespace cannot be
+                    # built here; the namespace itself is exercised by test_python_script.py.
+                    "protect_system": False,
+                },
+            }]}],
+        })
+        repos = _local_repos(s)
+        # install.sh gives the service a venv the runner can execute; the test process runs on
+        # a pyenv under /root, which it cannot. Point the service interpreter at one it can.
+        with mock.patch.object(sys, "executable", interp):
+            engine = Engine(backend="local", settings=s, repos=repos)
+            try:
+                run = engine.run_sync(wf)
+            finally:
+                engine.shutdown()
+
+        step = _step(repos, run["id"], "script")
+        self.assertEqual(run["status"], "success", run.get("message"))
+        self.assertEqual(step["status"], "success", step.get("message"))
+        data = step.get("result") or {}
+        self.assertIn("uid=%d" % uid, data.get("stdout") or "")
+        self.assertTrue(any("protect_system is false" in w
+                            for w in data.get("security_warnings") or []),
+                        data.get("security_warnings"))
 
 
 if __name__ == "__main__":
