@@ -400,6 +400,33 @@ class TestLocalExecution(unittest.TestCase):
         self.assertEqual(r.msg, "ping")
         self.assertEqual(r.backend, "local")
 
+    def test_module_result_envelope_is_not_logged(self):
+        """The ansible-protocol JSON is transport, not step log.
+
+        When the ansible backend fails and the local backend runs the module as fallback,
+        streaming stdout into ctx.log dumped the entire result envelope (invocation,
+        module_args, nested stdout) into the run log as unrelated lines.
+        """
+        write_module(
+            'import json\n'
+            'print(json.dumps({"changed": False, "msg": "ok", "rc": 0,\n'
+            '    "stdout": "script output\\n", "stderr": "script warning\\n",\n'
+            '    "invocation": {"module_args": {"token": "S3CRET"}}}))\n',
+            name="cf_test_envelope")
+        lines = []
+        ctx = ctx_for(str(self.ws), on_line=lambda stream, line: lines.append((stream, line)))
+        r = backend_local.execute("cf_test_envelope", {}, ctx)
+        self.assertFalse(r.failed, r.msg)
+        self.assertEqual(r.stdout, "script output\n")
+        self.assertEqual(r.stderr, "script warning\n")
+        self.assertNotIn("stdout", r.data)
+        self.assertNotIn("stderr", r.data)
+        self.assertNotIn("invocation", r.data)
+        logged = "\n".join(line for _s, line in lines)
+        self.assertNotIn("invocation", logged)
+        self.assertNotIn("S3CRET", logged)
+        self.assertNotIn('"stdout"', logged)
+
     def test_ansible_invocation_is_dropped(self):
         """`AnsibleModule` echoes its arguments, secrets included; `data` is persisted.
 

@@ -192,7 +192,8 @@ class TimeoutError_(Exception):
     pass
 
 
-def _pump(pipe, limit: int, chunks: List[str], stream: str, ctx: ExecContext) -> None:
+def _pump(pipe, limit: int, chunks: List[str], stream: str, ctx: ExecContext,
+          log_lines: bool = True) -> None:
     """Drain a text pipe into `chunks`, keeping at most `limit` characters.
 
     Two things this fixes, both measured (2.9.3 review 🟡7):
@@ -202,6 +203,9 @@ def _pump(pipe, limit: int, chunks: List[str], stream: str, ctx: ExecContext) ->
       limit) and pushed the same into the run log.
     * the line went to `ctx.log` in full as well, so "cap the captured output" only capped one
       of the two copies.
+
+    `log_lines=False` captures without streaming: custom modules speak the ansible protocol on
+    stdout (one JSON result at the end), and that JSON is a transport envelope, not step log.
 
     `readline(65536)` bounds a single read; the slice bounds the total; past the limit we keep
     reading and discarding, because closing the pipe would leave the child blocked in `write`
@@ -220,7 +224,8 @@ def _pump(pipe, limit: int, chunks: List[str], stream: str, ctx: ExecContext) ->
                 piece = line[:room]
                 chunks.append(piece)
                 kept += len(piece)
-                ctx.log(piece.rstrip("\n"), stream)
+                if log_lines:
+                    ctx.log(piece.rstrip("\n"), stream)
                 truncated = truncated or len(piece) < len(line)
                 replaced = replaced or "\ufffd" in piece
             elif not truncated:
@@ -794,7 +799,10 @@ def _run_module_file(path: str, args: Dict[str, Any], ctx: ExecContext,
     out_chunks: List[str] = []
     err_chunks: List[str] = []
     threads = [
-        threading.Thread(target=_pump, args=(proc.stdout, limit, out_chunks, "stdout", ctx),
+        # stdout is the module protocol (one JSON object), not step output: streaming it into
+        # the run log printed the whole result envelope -- invocation, arguments, nested
+        # stdout -- as unrelated log lines. The step log gets the parsed `stdout` field below.
+        threading.Thread(target=_pump, args=(proc.stdout, limit, out_chunks, "stdout", ctx, False),
                          daemon=True),
         threading.Thread(target=_pump, args=(proc.stderr, limit, err_chunks, "stderr", ctx),
                          daemon=True),
@@ -861,9 +869,14 @@ def _run_module_file(path: str, args: Dict[str, Any], ctx: ExecContext,
         rc = int(rc)
     except (TypeError, ValueError):
         rc = proc_rc
+    # Same split as the ansible backend (`_finish`): these three keys are the step's result
+    # streams, not register data, and for clearflight_python_script they carry the script's
+    # own output while stdout of the module process is only the JSON envelope.
+    stdout = str(data.pop("stdout", "") or "")
+    stderr = str(data.pop("stderr", "") or "")
     if failed and not msg:
-        msg = err.strip() or f"Module exit code {proc_rc}"
-    return ModuleResult(rc=rc, stdout=out, stderr=err, changed=changed, failed=failed,
+        msg = stderr.strip() or err.strip() or f"Module exit code {proc_rc}"
+    return ModuleResult(rc=rc, stdout=stdout, stderr=stderr, changed=changed, failed=failed,
                         msg=msg, data=data, backend="local")
 
 

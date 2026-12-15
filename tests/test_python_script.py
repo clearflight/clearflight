@@ -832,8 +832,9 @@ stages:
         self.assertEqual(run["status"], "success", run.get("message"))
         steps = {s["name"]: s for s in repos().steps.list_by_run(run_id)}
         fetch = steps["fetch"]
-        module_out = json.loads(fetch["stdout"])
-        script_out = module_out.get("stdout") or ""
+        # Step stdout is the script's own output; the module's JSON result envelope is not
+        # part of it (and must not be logged either).
+        script_out = fetch["stdout"] or ""
         self.assertIn("CONTENT:artifact-bytes", script_out)
         self.assertIn('"build": {"report": ["out/report.json"]}', script_out)
         restored = Path(SETTINGS.workspace_dir(run_id)) / "out" / "report.json"
