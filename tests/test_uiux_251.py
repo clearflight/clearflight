@@ -520,7 +520,7 @@ class TestRetest251(unittest.TestCase):
         finally:
             ctx.close()
 
-    def test_every_page_takes_the_window_except_the_two_that_should_not(self):
+    def test_every_page_takes_the_window_except_the_form_that_should_not(self):
         """A fixed 1400px content box scrolled the seventeen-column ledger sideways at 1920 while
         ~250px of unused air sat on each side, and the gap only grew as the window did.
 
@@ -530,13 +530,14 @@ class TestRetest251(unittest.TestCase):
         1920 before that, an application card put its name at x=150 and its buttons at x=1550 with
         1400px of nothing between.
 
-        Two pages keep the reading width on purpose: the component registry decides per view (its
-        table is wide, its cards are not) and the release-policy form, where a label and its input
-        1600px apart is not a wider form but a worse one."""
-        wide_cases = ("/releases", "/users", "/accounts", "/schedules", "/runs", "/credentials",
-                      "/ops", "/applications", "/workflows", "/modules",
+        The component registry takes the wide tier in both views now too: its grid spends the
+        width on more columns and its table has six columns to place. Only the release-policy form
+        keeps the reading width, where a label and its input 1600px apart is not a wider form but
+        a worse one."""
+        wide_cases = ("/releases", "/components", "/users", "/accounts", "/schedules", "/runs",
+                      "/credentials", "/ops", "/applications", "/workflows", "/modules",
                       "/component-templates", "/ledger-templates")
-        narrow_cases = ("/components", "/control")
+        narrow_cases = ("/control",)
         for width, floor in ((1920, 1600), (2560, 1900)):
             for path in wide_cases + narrow_cases:
                 wide = path in wide_cases

@@ -224,13 +224,15 @@ skeletons mimic the target layout (tables draw a table, cards draw cards).
 - **Content width is two-tier, and the wider tier is earned**: `.app__content` caps at
   `--content-max` (1400px). A page opts into `--content-max-wide` (1920px) by joining `WIDE_PAGES` in
   `app.js`, and only when extra pixels become information — the release evidence table's seventeen columns
-  scrolled sideways at 1920 while ~250px of air sat unused on each side. Since 3.2.4 that means
-  **"the content is a table"**: releases, members, accounts and schedules are wide; applications,
-  pipelines, modules and the run feed are not. **Do not raise the default to fix "there is white
-  space at the sides"**: measured at 2560, a full-width application card is a 2288px strip with its
-  title at one edge and its buttons at the other, and the run feed pushes each duration to the far
-  right. `tests/test_uiux_251.py::test_table_pages_use_the_window_but_card_pages_keep_the_reading_width`
-  measures both directions, so widening a card page turns that case red.
+  scrolled sideways at 1920 while ~250px of air sat unused on each side. Every route except the
+  release-policy form now joins that tier: lists and dashboards widen their tables and cards add
+  columns, including the component registry in both views and the operations/audit page (whose
+  table also fills the height left in the window). **Do not raise the global default to fix "there
+  is white space at the sides"**: measured at 2560, a full-width application card is a 2288px strip
+  with its title at one edge and its buttons at the other, and the run feed pushes each duration to
+  the far right. `tests/test_uiux_251.py::test_every_page_takes_the_window_except_the_form_that_should_not`
+  measures both directions, so widening the control form or shrinking a page below the wide tier
+  turns that case red.
 - **A list that outgrows the window scrolls inside itself, not the page** (3.2.4): mark the one box
   per page with `data-fill="1"` and `polish.js` sizes it to the height left under the filters
   (measured, because that height depends on tabs and stat cards — never a `calc()` guess). The page
@@ -238,14 +240,13 @@ skeletons mimic the target layout (tables draw a table, cards draw cards).
   (a pager) is reserved so it stays on screen. Tables only: a card grid or the run feed is read by
   scrolling the page, and a nested scroll box there traps the wheel under the pointer. Guarded by
   `tests/test_uiux_251.py::test_a_long_table_takes_the_height_left_under_the_filters`.
-- **A page may widen itself per view, but it may not import the shell** (3.2.3): the component page
-  is a card grid and a table, so `pages/components.js` toggles `app__content--wide` itself instead
-  of joining `WIDE_PAGES` — the route cannot express "wide only while the table is on screen". What
-  it must **not** do is `import { ... } from '../app.js'` to reach a helper: page modules are
-  lazily imported *by* the shell, and that import closes the cycle. The failure is silent and
-  confusing — the shell renders, `navigate()` sets the title, and the content area stays empty with
-  no console error. `depends on` runs one way: page → `dom.js` / `store.js` / `api.js`, never page →
-  `app.js`.
+- **A page may widen itself per view, but it may not import the shell** (3.2.3): page modules are
+  lazily imported *by* the shell, so a page must **not** `import { ... } from '../app.js'` to reach
+  a helper — that import closes the cycle. The failure is silent and confusing — the shell renders,
+  `navigate()` sets the title, and the content area stays empty with no console error. `depends on`
+  runs one way: page → `dom.js` / `store.js` / `api.js`, never page → `app.js`. The component page
+  now simply joins `WIDE_PAGES`; if a future page needs a tier per view it can toggle
+  `app__content--wide` on its own root, as `pages/components.js` used to do.
 
 - **Bulk selection must update state and DOM together** (2.18.1): the header "select all" mutates the
   `selected` Set, but the row `<input type=checkbox>` `checked` property does not follow on its own —

@@ -141,19 +141,15 @@ class TestComponentListColumns(unittest.TestCase):
 
     # ------------------------------------------------------------------ cases
 
-    def test_the_list_view_takes_the_wide_tier_and_the_grid_keeps_the_reading_width(self):
-        """The component page is two pages: the grid reads, the table measures.
-
-        The route cannot decide this — `app.js` knows `/components` is a card page, and it is right
-        about the grid. The table is the exception, and it has to widen while it is on screen and
-        narrow again when the reader goes back, within the same mount.
-        """
+    def test_both_views_take_the_wide_tier(self):
+        """The component page follows the release ledger at 1920: the grid spends extra width on
+        more columns and the table on its six columns, in both views."""
         pg, errs = self._page()
         try:
             cards = self._content(pg)
-            self.assertFalse(cards["wide"], "the card grid must not take the wide tier")
-            self.assertLessEqual(cards["w"], 1400,
-                                 f"the card grid grew to {cards['w']}px, past the reading width")
+            self.assertTrue(cards["wide"], "the card grid did not take the wide tier")
+            self.assertGreaterEqual(cards["w"], 1600,
+                                    f"the card grid stayed at {cards['w']}px at 1920")
 
             self._to_list(pg)
             pg.wait_for_timeout(400)
@@ -166,7 +162,9 @@ class TestComponentListColumns(unittest.TestCase):
             pg.wait_for_selector(".comp-card", timeout=10000)
             pg.wait_for_timeout(300)
             back = self._content(pg)
-            self.assertFalse(back["wide"], "the grid kept the width the table had earned")
+            self.assertTrue(back["wide"], "the grid lost the wide tier after leaving the table")
+            self.assertGreaterEqual(back["w"], 1600,
+                                    f"the card grid shrank to {back['w']}px at 1920")
             self.assertEqual(errs, [], f"the page logged errors: {errs}")
         finally:
             pg.close()

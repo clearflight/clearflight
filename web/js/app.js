@@ -717,10 +717,12 @@ const CARD_PAGES = new Set(['components', 'workflows', 'applications']);
  * side while long log lines wrapped. It keeps one column, so the extra width goes into the content
  * rather than spreading a card's title and buttons apart.
  *
- * Forms keep the reading width: a label and its input 1600px apart is not a wider form, it is a
- * worse one. `control` is the page that stays. */
-const WIDE_PAGES = new Set(['releases', 'users', 'accounts', 'schedules', 'run', 'runs',
-  'credentials', 'ops', 'applications', 'workflows', 'modules',
+ * The component registry and the operations dashboard take it in every view as well: the audit
+ * table's details and the component grid both gain information from the extra width rather than
+ * just longer lines. Forms keep the reading width: a label and its input 1600px apart is not a
+ * wider form, it is a worse one. `control` is the page that stays. */
+const WIDE_PAGES = new Set(['releases', 'components', 'users', 'accounts', 'schedules', 'run',
+  'runs', 'credentials', 'ops', 'applications', 'workflows', 'modules',
   'component-templates', 'ledger-templates']);
 
 const PAGE_MODULES = {

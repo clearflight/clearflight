@@ -344,7 +344,7 @@ function paintAuditCard() {
 }
 
 function buildAuditCard() {
-  auditBody = h('div.table-wrap.audit-wrap', auditTable(visibleAudit()));
+  auditBody = h('div.table-wrap.audit-wrap', { dataset: { fill: '1' } }, auditTable(visibleAudit()));
   const card = h('div.card',
     h('div.card__head',
       h('div.card__title', t('Audit log')),

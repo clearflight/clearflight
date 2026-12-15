@@ -58,18 +58,6 @@ function saveHiddenColumns() {
   try { localStorage.setItem(COLUMNS_KEY, JSON.stringify([...hiddenColumns])); } catch { /* private mode */ }
 }
 
-/**
- * The card grid keeps the reading width; the table takes the wide tier.
- *
- * `app__content--wide` is normally decided per route in `app.js` (WIDE_PAGES). This page is the one
- * page that is two things, so the view on screen decides instead — the route only sets the initial
- * value. Written here rather than imported from `app.js` on purpose: page modules are lazily
- * imported *by* the shell, and importing it back makes the pair a cycle.
- */
-function syncContentWidth(wide) {
-  if (root) root.classList.toggle('app__content--wide', Boolean(wide));
-}
-
 /** "Show columns (3/4)": the picker never lets the last one go — a table with no columns is not a
  *  preference anyone meant to express. */
 function showColumnPicker() {
@@ -299,10 +287,8 @@ function paint() {
   // The component list is not paginated (everything at once), so no pager here —
   // it used to be a permanently grey "previous / N components / next" row that took a line and did nothing.
   // The count is already shown on the right of the toolbar as "N components".
-  // Cards keep the reading width -- a card grid earns width by adding columns, and these cards are
-  // 300px wide, so extra air here would only lengthen the padding. The table earns the wider tier,
-  // because a row has six columns to put somewhere.
-  syncContentWidth(listView);
+  // Both views take the wide tier (like the release ledger): the grid turns the extra width into
+  // more columns, and the table into room for its six columns.
 }
 
 /** True while the caret sits in one of the toolbar's inputs. */
@@ -331,7 +317,6 @@ function paintResults() {
   // honest without a full repaint.
   const cols = root.querySelector('[data-role="columns-btn"]');
   if (cols) cols.style.display = (viewMode === 'list' && items.length) ? '' : 'none';
-  syncContentWidth(listView);
 }
 
 /** A background refresh (poll, silent reload) must not steal the caret from the search box. */

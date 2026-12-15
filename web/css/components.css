@@ -743,10 +743,12 @@
 /* UI-P2-5: audit log filtering (reuses .log-toolbar layout, adding only the bottom count and detail-column truncation) */
 .audit-toolbar > .select { max-width: 180px; }
 .audit-foot { gap: var(--sp-2); align-items: center; font-size: var(--fs-sm); }
-.audit-wrap { max-height: 460px; overflow: auto; }
+.audit-wrap {
+  max-height: 460px; overflow: auto; overscroll-behavior: contain;
+}
 .audit-wrap thead th { position: sticky; top: 0; z-index: 1; background: var(--bg-surface-2); }
 .audit-wrap td:last-child {
-  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: clamp(260px, 34vw, 720px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 /* ---------------------------------------------------------------- Empty / loading / error */
@@ -1754,7 +1756,7 @@ textarea.textarea:focus {
 }
 
 /* UI-08: audit detail. Collapsed it is one line with the full text on hover; expanded it wraps and shows the complete JSON as is. */
-.audit-details { max-width: 280px; }
+.audit-details { max-width: clamp(240px, 30vw, 640px); }
 .audit-details summary {
   cursor: pointer; list-style: none;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1763,7 +1765,7 @@ textarea.textarea:focus {
 .audit-details summary::-webkit-details-marker { display: none; }
 .audit-details summary::before { content: '▸ '; color: var(--fg-subtle); }
 .audit-details[open] summary::before { content: '▾ '; }
-.audit-details[open] { max-width: 460px; }
+.audit-details[open] { max-width: clamp(320px, 42vw, 960px); }
 .audit-details__body {
   margin: var(--sp-2) 0 0; padding: var(--sp-3);
   background: var(--bg-inset); border-radius: var(--radius-xs);

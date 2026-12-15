@@ -380,13 +380,28 @@ class TestReaderFacingShell(unittest.TestCase):
         administrator's endpoint, and the audit log is fetched by everyone.
         """
         asked = []
-        ctx, page, errors = self._page("/ops", session=self.dev_session, record=asked)
+        ctx, page, errors = self._page("/ops", session=self.dev_session, record=asked,
+                                       width=1920, height=1000)
         try:
             page.wait_for_selector(".card", timeout=30000)
             page.wait_for_timeout(800)
             cards = page.eval_on_selector_all(
                 ".card__title", "els => els.map(e => e.textContent.trim())")
             self.assertIn("Audit log", cards, f"the audit log must stay readable: {cards}")
+            layout = page.evaluate("""() => {
+              const wrap = document.querySelector('.audit-wrap');
+              const r = wrap.getBoundingClientRect();
+              const detail = document.querySelector('.audit-details');
+              return { sized: wrap.style.maxHeight,
+                       bottom: Math.round(r.bottom), viewport: innerHeight,
+                       detailWidth: detail ? Math.round(detail.getBoundingClientRect().width) : 0 };
+            }""")
+            self.assertTrue(layout["sized"], "the audit table was not sized to the window")
+            self.assertLessEqual(layout["bottom"], layout["viewport"] + 1,
+                                 f"the audit table ends {layout['bottom'] - layout['viewport']}px below the window")
+            if layout["detailWidth"]:
+                self.assertGreater(layout["detailWidth"], 280,
+                                   f"the audit details stayed at {layout['detailWidth']}px on a 1920 window")
             for gone in ("Service", "Database", "Execution backend", "Run metrics", "Live events"):
                 self.assertNotIn(gone, cards, f"a developer was shown the {gone} card: {cards}")
             body = page.inner_text("main")
