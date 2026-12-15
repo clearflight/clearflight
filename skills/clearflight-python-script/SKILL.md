@@ -141,21 +141,28 @@ clearflight.artifact("out/result.json")               # annotation; collection f
 
 | Call | Returns / does |
 | --- | --- |
+| `clearflight.context` | Full read-only snapshot of the context payload (`run`, `workflow`, `stage`, `step`, `vars`, `params`, `env`, `steps`, `stages`, `inputs`, `artifacts`, `workspace`) |
+| `clearflight.run` / `clearflight.workflow` / `clearflight.stage` / `clearflight.step` | Metadata dicts for the run, workflow, current stage and current step |
+| `clearflight.env` | Built-in run metadata: `run_id`, `workflow`, `workspace`, `artifacts_dir`, `now`, `component`, `application_id`, `user`, and other built-ins |
 | `clearflight.vars` / `clearflight.var(name, default=None)` | Workflow `vars` plus launch parameters. Without a default a missing name raises `ClearFlightError` instead of returning `None`; pass a default explicitly when optional |
 | `clearflight.params` | The subset the user typed when starting the run |
 | `clearflight.steps` / `clearflight.results(name, default=None)` | Results of earlier completed steps (`rc`, `stdout`, `stderr`, `outputs`, `status`, `failed`, `msg`, module fields). `results()` gives a readable error when the step never ran |
+| `clearflight.stages` | Step results grouped by stage (`clearflight.stages["<stage>"]["<step>"]`) |
 | `clearflight.inputs` / `clearflight.input(key, default=None, stage=None, step=None)` | Values submitted to a manual-input gate. Looks at this step's own submission, then a unique other gate; name the gate when ambiguous |
 | `clearflight.credential(name, field=None)` / `clearflight.credential_names()` | A declared credential's whole dict or one field; `credential_names()` returns names only, never values. An undeclared name raises and lists what is bound |
-| `clearflight.set_output(key, value)` / `set_outputs(**kwargs)` | Publish outputs for later steps; values must be JSON-serialisable (other objects arrive as `str()`) |
+| `clearflight.set_output(key, value)` / `clearflight.set_outputs(**kwargs)` | Publish outputs for later steps; values must be JSON-serialisable (other objects arrive as `str()`) |
+| `clearflight.outputs` | Dict of outputs published by this step so far (the same mapping `set_output()` writes); it is returned as the step's `outputs` |
 | `clearflight.log(message, level="info")` | Write a line to the run log; `level` is prefixed as `[clearflight:<level>]` and the record is still stdout |
-| `clearflight.fail(message, code=1)` | Fail the step now with a readable message and no traceback |
+| `clearflight.fail(message, code=1)` | Fail the step now with a readable message and no traceback; raises `clearflight.ClearFlightFailed` |
 | `clearflight.artifact(path)` | Record intent and show the file in the step result; actual collection still uses the step's `artifacts:` globs |
-| `clearflight.artifacts` / `clearflight.artifact_path(name)` | Named artifacts collected earlier in this run (`{stage: {label: [workspace path]}}`), and the absolute path of one: checks the workspace first, otherwise the service restores it from the artifact store (GCS or local) into the workspace and returns the absolute path |
+| `clearflight.artifacts` / `clearflight.artifact_path(name, timeout=300.0)` | Named artifacts collected earlier in this run (`{stage: {label: [workspace path]}}`), and the absolute path of one: checks the workspace first, otherwise the service restores it from the artifact store (GCS or local) into the workspace and returns the absolute path. `timeout` bounds the wait for the restore |
 | `clearflight.workspace` / `clearflight.run_id` / `clearflight.step_name` / `clearflight.stage_name` | Paths and identifiers commonly needed in a script |
-| `clearflight.context` / `clearflight.as_dict()` | Full read-only snapshot for debugging; `as_dict()` lists credential names, never values |
+| `clearflight.as_dict()` | JSON-serialisable snapshot of everything the script can see, for debugging; lists credential names, never values |
+| `clearflight.ClearFlightError` | Base exception raised by the SDK for missing variables, unknown credentials, unwritable paths, failed restores; `clearflight.ClearFlightFailed` is its subclass for `fail()` |
 
-The script can only read; it cannot rewrite the context of other steps, `vars`, inputs, built-ins
-or `context.json`. Use `set_output()` to hand results forward.
+The full public SDK surface is the list above (plus `clearflight.__version__`, currently `"2"`).
+The script can only read the context; it cannot rewrite the context of other steps, `vars`,
+inputs, built-ins or `context.json`. Use `set_output()` to hand results forward.
 
 ### Credentials and redaction
 

@@ -77,6 +77,30 @@ class TestAgentSkills(unittest.TestCase):
             _yaml_block(_text("clearflight-python-script"), "stages"), sort_keys=False))
         self.assertTrue(result["valid"], result["errors"])
 
+    def test_python_script_skill_lists_every_public_sdk_name(self):
+        """The SDK is copied into the run; if a name is added there and not documented here,
+        a coding agent following the skill cannot know it exists."""
+        import ast
+
+        sdk = ROOT / "clearflight" / "runtime" / "_clearflight_sdk.py"
+        tree = ast.parse(sdk.read_text(encoding="utf-8"))
+        names = set()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(node.name)
+            elif isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        names.add(target.id)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names.add(node.target.id)
+        public = sorted(n for n in names if not n.startswith("_"))
+        text = _text("clearflight-python-script")
+        missing = [n for n in public if f"clearflight.{n}" not in text]
+        self.assertEqual(
+            missing, [],
+            "The python script skill omits public SDK names: " + ", ".join(missing))
+
     def test_component_template_example_validates(self):
         from clearflight.services.component_templates import validate_fields
 
