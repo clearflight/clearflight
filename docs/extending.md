@@ -152,6 +152,7 @@ ambiguous, so it raises and lists the candidate gates; disambiguate by naming th
 | `clearflight.credential(name, field=None)` / `clearflight.credential_names()` | Credentials declared by this step (field-level reads) |
 | `clearflight.set_output(k, v)` / `clearflight.set_outputs(**kw)` | Outputs handed to later steps (JSON values: str / number / bool / list / dict) |
 | `clearflight.log()` / `clearflight.fail(msg)` / `clearflight.artifact(path)` | Write a run log line / fail with one sentence (no traceback) / annotate an artifact |
+| `clearflight.artifacts` / `clearflight.artifact_path(name)` | Named artifacts already collected (`{stage: {label: [path]}}`) / absolute path of one; returns the workspace file when present, otherwise the service restores it from the artifact store (GCS or local) into the workspace first |
 | `clearflight.context` / `clearflight.as_dict()` / `clearflight.workspace` | Full snapshot, introspection for debugging, workspace path |
 
 Outputs are JSON, so a value that is not JSON (`pathlib.Path`, `datetime`, a custom object) is

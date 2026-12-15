@@ -178,6 +178,7 @@ _STEP_ENV_RESERVED = frozenset({
     "CLEARFLIGHT_RUN_ID", "CLEARFLIGHT_WORKSPACE",
     "CLEARFLIGHT_CONTEXT_FILE", "CLEARFLIGHT_CONTEXT_DIR",
     "CLEARFLIGHT_RESULT_FILE", "CLEARFLIGHT_CREDENTIALS_FILE",
+    "CLEARFLIGHT_ARTIFACT_CHANNEL", "CLEARFLIGHT_ARTIFACT_TOKEN",
     "CLEARFLIGHT_GUARD_POLICY", "CLEARFLIGHT_PROTECT_PATHS",
     "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS",
     "CLEARFLIGHT_DATA_DIR", "CLEARFLIGHT_SECRET_KEY", "CLEARFLIGHT_AUTH_TOKEN",
@@ -2971,6 +2972,12 @@ class Engine:
                 run_id, wf, stage, step, workspace, ctx_view, variables, resolved,
                 inputs=step_vars.get("inputs"))
             if bundle is not None:
+                try:
+                    bundle.start_artifact_broker(settings=self.settings, repos=self.repos)
+                except Exception as exc:  # noqa: BLE001 - a broker failure must not crash the run
+                    logstore.append(run_id, "warn",
+                                    f"artifact download channel could not start: {exc}",
+                                    stage=stage.name, step=step.name)
                 env.update(bundle.env())
 
         last: Optional[ModuleResult] = None
@@ -3110,6 +3117,7 @@ class Engine:
         finally:
             if bundle is not None:
                 bundle.drop_credentials()
+                bundle.stop_artifact_broker()
 
         res = StepResult("failed")
         res.ctx = self._ctx_payload(step, "failed", last, run_id)
@@ -3135,6 +3143,14 @@ class Engine:
                   if k not in wf_vars and k not in BUILTIN_KEYS}
         credentials = dict(resolved.cred) if (resolved and resolved.cred) else None
         owner = (self._run_user, self._run_group) if self._run_user else None
+        # Named artifacts live in the variable table (`variables["artifacts"]`), while `view`
+        # can lag a layer behind. Overlay the current map so the SDK's `clearflight.artifacts`
+        # matches `{{ artifacts.<stage>.<label> }}` in the same step.
+        view = {
+            **(view or {}),
+            "artifacts": dict(variables.get("artifacts")
+                              or (view or {}).get("artifacts") or {}),
+        }
         try:
             bundle = script_context.publish(
                 settings=self.settings, run_id=run_id, workflow=wf, stage=stage, step=step,

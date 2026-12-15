@@ -34,6 +34,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+import uuid
+from pathlib import Path
 from typing import Any
 
 #: Bumped when the surface a script can rely on changes. 2 = module renamed to `clearflight`.
@@ -126,6 +129,8 @@ steps: dict = context.get("steps") or {}
 stages: dict = context.get("stages") or {}
 #: Values submitted through manual-input gates: ``{step: {...}, "stage/step": {...}}``
 inputs: dict = context.get("inputs") or {}
+#: Named artifacts collected earlier in this run: ``{stage: {label: [workspace path, ...]}}``
+artifacts: dict = context.get("artifacts") or {}
 #: Launch parameters (subset of `vars` that the user typed when starting the run).
 params: dict = context.get("params") or {}
 
@@ -285,6 +290,90 @@ def artifact(path) -> str:
     return value
 
 
+def _artifact_rel(name: str) -> str:
+    raw = str(name or "").strip().replace("\\", "/")
+    if not raw or raw.startswith("/") or "\x00" in raw:
+        raise ClearFlightError(
+            "artifact_path: name must be a path relative to the workspace, "
+            "such as 'out/report.json'")
+    parts = [p for p in raw.split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." for p in parts):
+        raise ClearFlightError(
+            "artifact_path: name must stay inside the workspace (no '..')")
+    return "/".join(parts)
+
+
+def artifact_path(name: str, timeout: float = 300.0) -> str:
+    """Return the absolute path of an artifact produced earlier in this run.
+
+    The file is looked up in the run workspace first — where the producing step wrote it and
+    where collection copied it from, so the normal case costs one `stat`. If the workspace no
+    longer has it (another node, cleaned workspace, deleted intermediate), the service restores
+    it from the artifact store (GCS bucket or local artifacts directory) into the workspace
+    and the absolute path is returned. The restored file stays in the workspace and remains
+    readable for the rest of the step.
+
+    `name` is the workspace-relative path, the same value `{{ artifacts.<stage>.<label> }}`
+    gives and `clearflight.artifacts["<stage>"]["<label>"]` lists.
+
+    Raises `ClearFlightError` when the artifact never existed in this run, when the store has
+    no bytes for it, or when the download cannot be served (for example `context: off`).
+    """
+    rel = _artifact_rel(name)
+    ws = Path(workspace)
+    candidate = ws / rel
+    if candidate.is_file():
+        return str(candidate)
+    if candidate.exists() and candidate.is_dir():
+        raise ClearFlightError(f"artifact {rel!r} is a directory, not a file")
+
+    channel = (os.environ.get("CLEARFLIGHT_ARTIFACT_CHANNEL") or "").strip()
+    token = (os.environ.get("CLEARFLIGHT_ARTIFACT_TOKEN") or "").strip()
+    if not channel or not token:
+        raise ClearFlightError(
+            f"artifact {rel!r} is not in the workspace and no artifact download channel is "
+            "available for this step (it was created by the service with context enabled)")
+    channel_dir = Path(channel)
+    if not channel_dir.is_dir():
+        raise ClearFlightError(
+            f"artifact {rel!r} is not in the workspace and its download channel is gone")
+
+    rid = uuid.uuid4().hex
+    req = channel_dir / f"{rid}.req"
+    resp = channel_dir / f"{rid}.resp"
+    blob = json.dumps({"token": token, "name": rel}, ensure_ascii=False).encode("utf-8")
+    fd = os.open(str(req), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(blob)
+    answer: dict = {}
+    try:
+        deadline = time.time() + max(1.0, float(timeout))
+        while True:
+            if resp.is_file():
+                answer = json.loads(resp.read_text(encoding="utf-8"))
+                break
+            if time.time() > deadline:
+                raise ClearFlightError(
+                    f"timed out after {timeout:.0f}s waiting for the service to restore "
+                    f"artifact {rel!r}")
+            time.sleep(0.05)
+    finally:
+        for path in (req, resp):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        detail = (answer or {}).get("error") if isinstance(answer, dict) else ""
+        raise ClearFlightError(
+            f"cannot restore artifact {rel!r}: {detail or 'download failed'}")
+    restored = str(answer.get("path") or "")
+    if not restored or not os.path.isfile(restored):
+        raise ClearFlightError(
+            f"the service reported artifact {rel!r} restored but {restored!r} is not a file")
+    return restored
+
+
 def fail(message: str, code: int = 1):
     """Fail the step now, with `message` as the step's message (no traceback noise)."""
     raise ClearFlightFailed(str(message), code)
@@ -295,6 +384,6 @@ def as_dict() -> dict:
     return {
         "run": run, "workflow": workflow, "stage": stage, "step": step,
         "vars": vars, "params": params, "env": env, "steps": steps, "stages": stages,
-        "inputs": inputs, "workspace": workspace,
+        "inputs": inputs, "artifacts": artifacts, "workspace": workspace,
         "credentials": credential_names(),
     }

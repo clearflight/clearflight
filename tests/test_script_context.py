@@ -15,6 +15,7 @@ end-to-end step tests.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -23,7 +24,9 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -134,6 +137,103 @@ class TestBundle(unittest.TestCase):
         self.assertTrue(bundle.dir.exists())
         sweep(SETTINGS, self.run_id)
         self.assertFalse(bundle.dir.exists())
+
+
+class TestArtifactBroker(unittest.TestCase):
+    """The service-side restore channel: workspace first, store second, confined to the run."""
+
+    def setUp(self) -> None:
+        from clearflight.script_context import ArtifactBroker
+
+        self.ws = Path(tempfile.mkdtemp(prefix="cf-broker-ws-"))
+        self.addCleanup(shutil.rmtree, self.ws, True)
+        self.store = _FakeStore(b"bytes-from-gcs")
+        self.repo = _FakeRepo({
+            "out/report.json": {"name": "out/report.json",
+                                "rel_path": "build/produce/out/report.json"},
+        })
+        settings = type("S", (), {"artifact_store": "gcs"})()
+        self.broker = ArtifactBroker(settings=settings, repos=self.repo, run_id="run-b",
+                                     workspace=self.ws, store=self.store)
+        self.broker.start()
+        self.addCleanup(self.broker.stop)
+
+    def _request(self, name, token=None, timeout=5.0):
+        rid = uuid.uuid4().hex
+        req = self.broker.channel / f"{rid}.req"
+        resp = self.broker.channel / f"{rid}.resp"
+        req.write_text(json.dumps({"token": self.broker.token if token is None else token,
+                                   "name": name}), encoding="utf-8")
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if resp.exists():
+                data = json.loads(resp.read_text(encoding="utf-8"))
+                resp.unlink()
+                return data
+            time.sleep(0.02)
+        self.fail(f"broker did not answer {name!r}")
+
+    def test_missing_workspace_file_is_restored_from_the_store(self):
+        answer = self._request("out/report.json")
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["source"], "gcs")
+        self.assertEqual(answer["path"], str(self.ws / "out" / "report.json"))
+        self.assertEqual((self.ws / "out" / "report.json").read_bytes(), b"bytes-from-gcs")
+        self.assertEqual(self.store.opened, [("run-b", "build/produce/out/report.json")])
+
+    def test_existing_workspace_file_is_returned_without_touching_the_store(self):
+        (self.ws / "out").mkdir()
+        (self.ws / "out" / "report.json").write_text("local", encoding="utf-8")
+        answer = self._request("out/report.json")
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["source"], "workspace")
+        self.assertEqual(self.store.opened, [])
+
+    def test_bad_token_is_refused(self):
+        answer = self._request("out/report.json", token="wrong")
+        self.assertFalse(answer["ok"])
+        self.assertIn("token", answer["error"])
+        self.assertEqual(self.store.opened, [])
+
+    def test_unknown_artifact_names_the_available_ones(self):
+        answer = self._request("out/nope.json")
+        self.assertFalse(answer["ok"])
+        self.assertIn("no artifact named", answer["error"])
+        self.assertIn("out/report.json", answer["error"])
+        self.assertEqual(self.store.opened, [])
+
+    def test_traversal_and_symlink_escapes_are_refused(self):
+        outside = Path(tempfile.mkdtemp(prefix="cf-broker-outside-"))
+        self.addCleanup(shutil.rmtree, outside, True)
+        (outside / "secret.txt").write_text("do-not-touch", encoding="utf-8")
+        (self.ws / "link").symlink_to(outside, target_is_directory=True)
+        for name in ("../outside.txt", "/etc/passwd", "link/secret.txt"):
+            with self.subTest(name=name):
+                answer = self._request(name)
+                self.assertFalse(answer["ok"], answer)
+                self.assertEqual(self.store.opened, [])
+        self.assertEqual((outside / "secret.txt").read_text(), "do-not-touch")
+
+
+class _FakeStore:
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.opened = []
+
+    def open(self, run_id, rel_path):
+        self.opened.append((run_id, rel_path))
+        return io.BytesIO(self.data)
+
+
+class _FakeRepo:
+    def __init__(self, rows) -> None:
+        self.rows = rows
+
+    def find_by_name(self, run_id, name):
+        return self.rows.get(name)
+
+    def names_by_run(self, run_id, limit=20):
+        return sorted(self.rows)
 
 
 class TestRuntime(unittest.TestCase):
@@ -265,6 +365,44 @@ class TestRuntime(unittest.TestCase):
         self.assertIn("AMBIG:", proc.stdout)
         self.assertIn("uat/sign-off", proc.stdout)
         self.assertIn("prod/sign-off", proc.stdout)
+
+    def test_artifact_path_returns_a_workspace_file(self):
+        out = self.ws / "out"
+        out.mkdir(exist_ok=True)
+        (out / "report.json").write_text("ws-bytes", encoding="utf-8")
+        self.context.write_text(json.dumps({
+            **json.loads(self.context.read_text(encoding="utf-8")),
+            "artifacts": {"build": {"report": ["out/report.json"]}},
+        }), encoding="utf-8")
+        proc, _ = self._run("""
+            import json, clearflight
+            path = clearflight.artifact_path("out/report.json")
+            print("PATH:" + path)
+            print("DATA:" + open(path).read())
+            print("NAMED:" + json.dumps(clearflight.artifacts, sort_keys=True))
+        """)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("DATA:ws-bytes", proc.stdout)
+        self.assertIn(f"PATH:{self.ws.resolve() / 'out' / 'report.json'}", proc.stdout)
+        self.assertIn('NAMED:{"build": {"report": ["out/report.json"]}}', proc.stdout)
+
+    def test_artifact_path_rejects_traversal_and_missing_without_channel(self):
+        proc, _ = self._run("""
+            import clearflight
+            try:
+                clearflight.artifact_path("../outside.txt")
+            except clearflight.ClearFlightError as exc:
+                print("TRAVERSAL:" + str(exc))
+            try:
+                clearflight.artifact_path("out/missing.json")
+            except clearflight.ClearFlightError as exc:
+                print("MISSING:" + str(exc))
+        """)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("TRAVERSAL:", proc.stdout)
+        self.assertIn("inside the workspace", proc.stdout)
+        self.assertIn("MISSING:", proc.stdout)
+        self.assertIn("not in the workspace", proc.stdout)
 
     def test_unknown_variable_and_credential_fail_with_a_hint(self):
         proc, _ = self._run("""

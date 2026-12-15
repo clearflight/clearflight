@@ -610,6 +610,17 @@ class TestWorkflowStep(unittest.TestCase):
             print("IMAGE:" + clearflight.var("image"))
             clearflight.set_output("tag", clearflight.var("image") + "-1")
         """), encoding="utf-8")
+        (repo / "scripts" / "fetch_artifact.py").write_text(textwrap.dedent("""
+            import json
+            from pathlib import Path
+            import clearflight
+            rel = clearflight.var("artifact_name")
+            path = clearflight.artifact_path(rel)
+            print("RESTORED:" + path)
+            print("CONTENT:" + Path(path).read_text())
+            print("NAMES:" + json.dumps(clearflight.artifacts, sort_keys=True))
+            clearflight.set_output("restored", path)
+        """), encoding="utf-8")
         (repo / "scripts" / "subproc_guard.py").write_text(textwrap.dedent("""
             import subprocess
             try:
@@ -770,6 +781,66 @@ stages:
         leftovers = list((SETTINGS.run_dir(run_id) / "script-context").rglob("credentials.json"))
         self.assertFalse(leftovers, leftovers)
         self.assertIs((tag.get("result") or {}).get("context"), True)
+
+    def test_python_step_restores_an_artifact_missing_from_the_workspace(self):
+        """`clearflight.artifact_path()` returns a workspace file when present and otherwise
+        asks the service to restore it from the artifact store; the later step reads the bytes."""
+        import time
+
+        from clearflight.engine import Engine
+        from clearflight.schema import load_workflow_file
+        from _harness import SETTINGS, repos
+
+        wf_text = f"""\
+name: py-script-artifact
+vars:
+  artifact_name: out/report.json
+stages:
+  - name: build
+    steps:
+      - name: produce
+        module: shell
+        args:
+          cmd: "mkdir -p out && printf 'artifact-bytes' > out/report.json"
+        artifacts:
+          - name: report
+            path: out/report.json
+      - name: remove
+        needs: [produce]
+        module: shell
+        args:
+          cmd: "rm -f out/report.json"
+      - name: fetch
+        needs: [remove]
+        module: clearflight_python_script
+        register: fetched
+        args:
+          repo: "{self.url}"
+          ref: "{self.sha}"
+          script: scripts/fetch_artifact.py
+"""
+        wf = load_workflow_file(self._write_workflow(wf_text, name="py-script-artifact"))
+        engine = Engine(settings=SETTINGS, repos=repos())
+        run_id = engine.submit(wf, {})
+        deadline = time.time() + 120
+        while engine.is_active(run_id):
+            if time.time() > deadline:
+                self.fail("run timed out")
+            time.sleep(0.05)
+
+        run = repos().runs.get(run_id)
+        self.assertEqual(run["status"], "success", run.get("message"))
+        steps = {s["name"]: s for s in repos().steps.list_by_run(run_id)}
+        fetch = steps["fetch"]
+        module_out = json.loads(fetch["stdout"])
+        script_out = module_out.get("stdout") or ""
+        self.assertIn("CONTENT:artifact-bytes", script_out)
+        self.assertIn('"build": {"report": ["out/report.json"]}', script_out)
+        restored = Path(SETTINGS.workspace_dir(run_id)) / "out" / "report.json"
+        self.assertTrue(restored.is_file(), "the broker did not restore the file to the workspace")
+        self.assertEqual(restored.read_text(), "artifact-bytes")
+        self.assertEqual((fetch.get("result") or {}).get("outputs", {}).get("restored"),
+                         str(restored))
 
     def test_subprocess_can_be_closed_for_one_step(self):
         """The switch still works in the closing direction, through the real engine path."""

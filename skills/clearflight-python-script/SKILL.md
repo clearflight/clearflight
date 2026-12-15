@@ -126,6 +126,7 @@ clearflight.artifact("out/result.json")               # annotation; collection f
 | `clearflight.log(message, level="info")` | Write a line to the run log; `level` is prefixed as `[clearflight:<level>]` and the record is still stdout |
 | `clearflight.fail(message, code=1)` | Fail the step now with a readable message and no traceback |
 | `clearflight.artifact(path)` | Record intent and show the file in the step result; actual collection still uses the step's `artifacts:` globs |
+| `clearflight.artifacts` / `clearflight.artifact_path(name)` | Named artifacts collected earlier in this run (`{stage: {label: [workspace path]}}`), and the absolute path of one: checks the workspace first, otherwise the service restores it from the artifact store (GCS or local) into the workspace and returns the absolute path |
 | `clearflight.workspace` / `clearflight.run_id` / `clearflight.step_name` / `clearflight.stage_name` | Paths and identifiers commonly needed in a script |
 | `clearflight.context` / `clearflight.as_dict()` | Full read-only snapshot for debugging; `as_dict()` lists credential names, never values |
 
@@ -193,6 +194,20 @@ All options go under `args:` on the step.
 - Files written under the workspace are collected only when matched by the step's or stage's
   `artifacts:` patterns. `workdir: workspace` (the default) makes relative paths land there;
   `workdir: repo` is read-only.
+- Read an upstream artifact without re-deriving its path with `clearflight.artifact_path()`. The
+  argument is the workspace-relative path: either pass it through `args:` from
+  `{{ artifacts.<stage>.<label> }}` or look it up in `clearflight.artifacts`:
+
+```python
+rel = clearflight.artifacts["build"]["report"][0]   # e.g. "out/report.json"
+path = clearflight.artifact_path(rel)               # absolute path in the workspace
+data = open(path, encoding="utf-8").read()
+```
+
+  If the workspace no longer has the file (another node, deleted intermediate), the service
+  restores it from the configured artifact store (GCS bucket or local artifacts dir) into the
+  workspace; the script itself never holds cloud credentials. A missing path, traversal (`..`),
+  or artifact that was never collected in this run raises `ClearFlightError` listing candidates.
 - Module result fields: `commit`, `repo`, `ref`, `script`, `sha256`, `rc`, `stdout`, `stderr`,
   `outputs`, `artifacts`, `context`, `sandbox`, `network_isolated`, `pinned`.
 
@@ -229,6 +244,7 @@ api "$BASE/api/v1/modules" | jq '.[] | select(.name=="clearflight_python_script"
 - [ ] Credential names are declared on the step/stage/workflow, not inlined in `args`/`env`
 - [ ] Script reads context through `import clearflight`; no reads of sibling step internals
 - [ ] Outputs use `clearflight.set_output()`; downstream uses `{{ reg.outputs.key }}`
+- [ ] Upstream artifacts are read via `clearflight.artifact_path()` (not hard-coded artifact-store paths)
 - [ ] Artifacts are declared and do not contain credential plaintext
 - [ ] Step `timeout:` exceeds the script's expected runtime; workflow YAML validates
 - [ ] Network/subprocess/native switches match what the script actually needs

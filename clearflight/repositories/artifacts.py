@@ -234,6 +234,31 @@ class ArtifactRepository:
             ).fetchone()
             return dict(row) if row else None
 
+    def find_by_name(self, run_id: str, name: str) -> Optional[Dict[str, Any]]:
+        """Latest artifact of `run_id` whose workspace-relative name is `name`.
+
+        `name` is what `{{ artifacts.<stage>.<label> }}` hands to a later step
+        (e.g. `out/report.json`), while `rel_path` is where the bytes live in the store
+        (`<stage>/<step_id>/out/report.json`). Several steps can write the same path; the
+        newest row is the one a later step means.
+        """
+        with self.pool.acquire() as conn:
+            row = conn.execute(
+                "SELECT * FROM artifacts WHERE run_id = %s AND name = %s"
+                " ORDER BY created_at DESC, rel_path DESC LIMIT 1",
+                (run_id, name),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def names_by_run(self, run_id: str, limit: int = 20) -> List[str]:
+        """Distinct workspace-relative names of this run's artifacts (for error hints)."""
+        with self.pool.acquire() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT name FROM artifacts WHERE run_id = %s"
+                " ORDER BY name LIMIT %s", (run_id, max(1, int(limit)))
+            ).fetchall()
+            return [str(r["name"]) for r in rows if r.get("name")]
+
     def update(self, artifact_id: str, data: Dict[str, Any]) -> None:
         data = _sets(data, ARTIFACT_FIELDS - {"id"})
         if not data:

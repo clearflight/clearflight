@@ -842,6 +842,7 @@ _PROTECTED_ENV = frozenset({
     "CLEARFLIGHT_GUARD_POLICY", "CLEARFLIGHT_RESULT_FILE", "CLEARFLIGHT_RESULT_FD",
     "CLEARFLIGHT_CONTEXT_FILE", "CLEARFLIGHT_CONTEXT_DIR", "CLEARFLIGHT_CREDENTIALS_FILE",
     "CLEARFLIGHT_CREDENTIALS_FD", "CLEARFLIGHT_PROTECT_PATHS",
+    "CLEARFLIGHT_ARTIFACT_CHANNEL", "CLEARFLIGHT_ARTIFACT_TOKEN",
     "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS",
     "CLEARFLIGHT_SECRET_KEY", "CLEARFLIGHT_AUTH_TOKEN", "CLEARFLIGHT_DATA_DIR",
 })
@@ -1511,6 +1512,16 @@ def main() -> None:
                     "With the ansible backend that uid comes from the account ansible connects "
                     "as (inventory `remote_user` / ansible-runner `run_user`), not from the "
                     "account that started the API")
+            # The service-side artifact channel must be writable by the demoted script too;
+            # otherwise `clearflight.artifact_path()` cannot ask for a download.
+            channel = (os.environ.get("CLEARFLIGHT_ARTIFACT_CHANNEL") or "").strip()
+            if channel and os.path.isdir(channel):
+                try:
+                    pw = pwd.getpwnam(run_as)
+                    os.chown(channel, pw.pw_uid, pw.pw_gid)
+                    os.chmod(channel, 0o700)
+                except (KeyError, OSError):
+                    pass
 
         tmpdir = workspace / ".clearflight-tmp"
         tmpdir.mkdir(parents=True, exist_ok=True)
@@ -1633,6 +1644,12 @@ def main() -> None:
                 env["CLEARFLIGHT_CREDENTIALS_FILE"] = str(creds_copy)
             elif creds_fd is not None:
                 env["CLEARFLIGHT_CREDENTIALS_FD"] = str(creds_fd)
+            # The service-side broker that restores artifacts missing from the workspace;
+            # the script only sees its per-step channel path and token.
+            for key in ("CLEARFLIGHT_ARTIFACT_CHANNEL", "CLEARFLIGHT_ARTIFACT_TOKEN"):
+                value = os.environ.get(key)
+                if value:
+                    env[key] = value
             argv = [python, "-I", "-B", str(launcher), str(script_path), *cmd_args]
         else:
             argv = [python, "-I", "-B", str(script_path), *cmd_args]
