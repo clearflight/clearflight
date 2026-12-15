@@ -77,21 +77,45 @@ stages:
   commit is returned so the run record still says what ran.
 - The script lives at `script:` inside the repository; its directory is appended to `sys.path` so
   it can import sibling modules, but cannot shadow `clearflight` or the standard library.
-- For a private repository, pass the token through an environment variable rather than
-  `token:` in the YAML:
+- **Private repository authentication is per step — the application SCM credential is not
+  inherited automatically.** When an application is registered with an SCM token, ClearFlight
+  creates a credential on the Credentials page named from the repository **host** (not the repo
+  name): `scm-<host slug>`, lowercased with non-alphanumerics replaced by `-` and truncated to
+  52 characters. For `https://alm-github.systems.uk.hsbc/43616689/workflow` the name is
+  `scm-alm-github-systems-uk-hsbc`; the auto username is `x-access-token` for GitHub hosts,
+  `oauth2` for GitLab hosts and `git` otherwise. That credential is bound to
+  `applications.scm_credential` and used by workflow sync and component builds, but a workflow
+  step only receives credentials listed in its own `credentials:` — declare it explicitly, then
+  feed the password to the module through an environment variable rather than `token:` in YAML:
 
 ```yaml
-- name: deploy-check
-  module: clearflight_python_script
-  args:
-    repo: https://git.example.com/ci/tools.git
-    ref: v1.4.0
-    allow_unpinned: true
-    script: scripts/deploy_check.py
-    token_env: GIT_TOKEN
-  env:
-    GIT_TOKEN: "{{ cred.git_tools.password }}"
+credentials:
+  - scm-alm-github-systems-uk-hsbc        # workflow-level; a step can also declare its own
+
+stages:
+  - name: evidence
+    steps:
+      - name: extract-log
+        module: clearflight_python_script
+        credentials: [scm-alm-github-systems-uk-hsbc]
+        env:
+          # Hyphenated credential names need bracket subscript syntax in templates
+          GIT_TOKEN: "{{ cred['scm-alm-github-systems-uk-hsbc'].password }}"
+        args:
+          repo: https://alm-github.systems.uk.hsbc/43616689/workflow
+          ref: 570ed566257f9df9c2f1fb42410fcb033c588a5b
+          script: scripts/extract_jenkins_log.py
+          token_env: GIT_TOKEN
+          token_user: x-access-token     # GitHub hosts; module default is oauth2
 ```
+
+  If the credential was renamed or created by hand, use the exact name shown on the Credentials
+  page. A missing declaration, an empty `token_env` variable, or a `cred` reference without the
+  matching `credentials:` entry leaves git with no token; the module sets `GIT_ASKPASS=/bin/false`
+  and `GIT_TERMINAL_PROMPT=0` on purpose, so the failure reads
+  `git fetch failed: error: unable to read askpass response from '/bin/false' / fatal: could not
+  read Username for 'https://…': terminal prompts disabled (fallback: local)`. It is an auth
+  wiring problem, not a username-format problem or a server permission error.
 
 ## 2. The script: `import clearflight`
 
@@ -220,6 +244,8 @@ data = open(path, encoding="utf-8").read()
 - **Only declared credentials exist.** `clearflight.credential("x")` raises unless `x` is in the
   step/stage/workflow `credentials:` (or `user_credentials:` for personal tokens). Reading a
   credential does not widen the log: secret values are masked, but never print them deliberately.
+  An application's auto-created SCM credential is not in a step's credentials unless the step (or
+  its stage/workflow) lists it explicitly — see the host-derived `scm-<host slug>` naming above.
 - **The script runs with the service's Python interpreter.** A shebang line does not choose the
   runtime; relative imports from the repository root need the script's own directory (already on
   `sys.path`).
