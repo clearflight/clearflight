@@ -1,0 +1,234 @@
+---
+name: clearflight-python-script
+description: Author a ClearFlight Python script step (clearflight_python_script) — a workflow module that runs a pinned Python file from a git repository, reads run context and declared credentials via import clearflight, publishes outputs and artifacts, and logs with automatic credential redaction. Use when asked to write custom Python logic in a pipeline, read workflow variables or credentials from a script, or move shell logic into a Python step.
+---
+
+# Authoring a ClearFlight Python script step
+
+`clearflight_python_script` fetches one Python file from a git repository, pins the checkout to a
+commit, and runs it as a workflow step. The script is a participant in the run: it reads the run
+context and the credentials the step declares, writes structured outputs for later steps, and logs
+to the run log. Use it when a shell command would be twenty lines of quoting and cleanup, or when
+the logic needs an API call, retries or JSON handling.
+
+## Connect
+
+```bash
+BASE="${CLEARFLIGHT_URL:-http://127.0.0.1:8899}"
+TOKEN="${CLEARFLIGHT_TOKEN:?set CLEARFLIGHT_TOKEN to a client token or the operator token}"
+APP="${CLEARFLIGHT_APP:-default}"
+
+api() {
+  curl -sS -H "Authorization: Bearer $TOKEN" \
+       -H "X-Application-Id: $APP" -H 'Content-Type: application/json' "$@"
+}
+```
+
+## Prerequisite: allow the repository host
+
+The module refuses every repository URL until the host is allow-listed. A system administrator
+sets it in `config.yaml` or the environment:
+
+```yaml
+modules:
+  python_script:
+    allowed_hosts: "git.example.com,*.corp.example"
+# or CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS=git.example.com
+```
+
+An empty allow-list means nothing is allowed (secure default). `file://` works only when the list
+contains the token `file`. Confirm the module is visible with `GET /api/v1/modules`.
+
+## 1. Workflow YAML
+
+```yaml
+name: python-step-demo
+vars:
+  image: payment-api
+credentials: [registry]          # workflow-level binding; a step can also declare its own
+stages:
+  - name: build
+    steps:
+      - name: checkout
+        module: shell
+        args:
+          cmd: "git rev-parse --short HEAD > commit.txt"
+      - name: tag
+        module: clearflight_python_script
+        needs: [checkout]
+        credentials: [registry]  # the script can read only what is listed here
+        timeout: 600
+        args:
+          repo: https://git.example.com/ci/tools.git
+          ref: 4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39   # full commit sha
+          script: scripts/tag.py
+          args: ["--image", "{{ image }}"]
+        register: tag
+        artifacts:
+          - "out/*.json"         # workspace-relative globs collected by the platform
+      - name: push
+        module: shell
+        needs: [tag]
+        args:
+          cmd: "echo pushing {{ tag.outputs.tag }}"
+```
+
+- `ref` should be a full commit sha. A tag or branch needs `allow_unpinned: true`; the resolved
+  commit is returned so the run record still says what ran.
+- The script lives at `script:` inside the repository; its directory is appended to `sys.path` so
+  it can import sibling modules, but cannot shadow `clearflight` or the standard library.
+- For a private repository, pass the token through an environment variable rather than
+  `token:` in the YAML:
+
+```yaml
+- name: deploy-check
+  module: clearflight_python_script
+  args:
+    repo: https://git.example.com/ci/tools.git
+    ref: v1.4.0
+    allow_unpinned: true
+    script: scripts/deploy_check.py
+    token_env: GIT_TOKEN
+  env:
+    GIT_TOKEN: "{{ cred.git_tools.password }}"
+```
+
+## 2. The script: `import clearflight`
+
+The platform launcher injects a read-only `clearflight` module before the first line of user code.
+It is a snapshot taken at step start: mutating the dicts changes nothing in the run.
+
+```python
+import clearflight
+
+image = clearflight.var("image", "default")           # workflow vars + run params
+sha = clearflight.steps["checkout"].get("stdout", "").strip()
+tag = f"{image}:{sha}" if sha else f"{image}:latest"
+
+token = clearflight.credential("registry", "password")  # only credentials declared for this step
+headers = {"Authorization": f"Bearer {token}"}
+
+clearflight.log(f"tagging {tag}")                     # run log line (stdout, flushed)
+clearflight.set_output("tag", tag)                    # -> {{ tag.outputs.tag }} downstream
+clearflight.artifact("out/result.json")               # annotation; collection follows artifacts:
+```
+
+### Context API
+
+| Call | Returns / does |
+| --- | --- |
+| `clearflight.vars` / `clearflight.var(name, default=None)` | Workflow `vars` plus launch parameters. Without a default a missing name raises `ClearFlightError` instead of returning `None`; pass a default explicitly when optional |
+| `clearflight.params` | The subset the user typed when starting the run |
+| `clearflight.steps` / `clearflight.results(name, default=None)` | Results of earlier completed steps (`rc`, `stdout`, `stderr`, `outputs`, `status`, `failed`, `msg`, module fields). `results()` gives a readable error when the step never ran |
+| `clearflight.inputs` / `clearflight.input(key, default=None, stage=None, step=None)` | Values submitted to a manual-input gate. Looks at this step's own submission, then a unique other gate; name the gate when ambiguous |
+| `clearflight.credential(name, field=None)` / `clearflight.credential_names()` | A declared credential's whole dict or one field; `credential_names()` returns names only, never values. An undeclared name raises and lists what is bound |
+| `clearflight.set_output(key, value)` / `set_outputs(**kwargs)` | Publish outputs for later steps; values must be JSON-serialisable (other objects arrive as `str()`) |
+| `clearflight.log(message, level="info")` | Write a line to the run log; `level` is prefixed as `[clearflight:<level>]` and the record is still stdout |
+| `clearflight.fail(message, code=1)` | Fail the step now with a readable message and no traceback |
+| `clearflight.artifact(path)` | Record intent and show the file in the step result; actual collection still uses the step's `artifacts:` globs |
+| `clearflight.workspace` / `clearflight.run_id` / `clearflight.step_name` / `clearflight.stage_name` | Paths and identifiers commonly needed in a script |
+| `clearflight.context` / `clearflight.as_dict()` | Full read-only snapshot for debugging; `as_dict()` lists credential names, never values |
+
+The script can only read; it cannot rewrite the context of other steps, `vars`, inputs, built-ins
+or `context.json`. Use `set_output()` to hand results forward.
+
+### Credentials and redaction
+
+- Declare credential names on the workflow, stage or step (`credentials: [registry]`, or
+  `user_credentials: [jira]` for the initiator's personal token). Values arrive only for names the
+  step declares: the module reads a 0600 handover file/pipe, unlinks it before user code runs, and
+  never puts credentials in argv, environment variables or `context.json`.
+- Secret field values are registered with the run's redaction table. Anything written to the run
+  log through `clearflight.log()`, `print()` or stderr is masked to `********` before persistence,
+  including values read back from a file. Masking is literal value replacement, so transforming a
+  secret first (base64, URL encoding, slicing, re-joining) can evade it — never print secrets.
+- Writing a secret into a workspace file is allowed (the platform cannot intercept arbitrary file
+  writes). If that file is matched by `artifacts:` and contains an original secret value (text file
+  up to 1 MB, value at least 8 characters), the whole artifact batch is rejected with
+  `ArtifactSecretError`; short secrets and transformed values are not detected. If a temporary
+  file is unavoidable, `umask 077`, keep it out of artifact globs, and delete it before the step
+  ends.
+- Step `env:` receives only explicitly passed variables plus `PATH`, `HOME`, `LANG`, `TZ`; the
+  service environment (`CLEARFLIGHT_DB_URL`, keys) never reaches the script. Do not inject
+  credential plaintext into `env:` if `clearflight.credential()` can supply it instead.
+
+### Logging and failure conventions
+
+- Prefer `clearflight.log("...", level="warning")` for progress and decisions; `print()` works too
+  and lands in the run log line by line. Keep logs factual — no secret values even though logs are
+  masked.
+- Use `clearflight.fail("deploy check failed: HTTP 503", code=2)` for an expected business
+  failure; an uncaught exception fails the step with its traceback.
+- Keep stdout bounded (`max_output_bytes`, default 1 MB per stream); truncation is marked on stderr
+  and recorded in `security_warnings` so a cut log is not mistaken for a complete one.
+
+## 3. Module options
+
+All options go under `args:` on the step.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `repo` / `ref` / `script` | required | Git URL (allow-listed host), commit-ish, `.py` path inside the repository |
+| `args` | `[]` | Arguments passed to the script, list or shell-like string |
+| `context` | `auto` | `auto` injects `import clearflight` when a context exists; `require` fails without it; quote `"off"` to run with no SDK (YAML 1.1 reads bare `off` as false) |
+| `token_env` / `token` / `token_user` | empty | Private repository token. Prefer `token_env` pointing at a step `env:` fed by `{{ cred.* }}`; `token` inline stays in the workflow file |
+| `allow_unpinned` | `false` | Permit a tag or branch as `ref` (they can move between runs) |
+| `protect_system` | `true` | Mount the interpreter, site-packages, `/etc`, `/bin` and service code read-only. Only the workspace and a private `/tmp` stay writable; fails when the host cannot provide the namespace |
+| `allow_network` | `true` | `false` puts the script in an empty network namespace (hard guarantee) |
+| `allow_subprocess` | `true` | `false` refuses every `subprocess`/`os.system`/fork at the audit hook |
+| `allow_native` | `false` | Allow `ctypes` native library loading; leave off unless required |
+| `writable_paths` | `[]` | Extra writable directories, must resolve inside the workspace |
+| `env` | `{}` | Extra environment variables for the script |
+| `workdir` | workspace | `workspace` (default) or `repo` (read-only checkout) or a workspace-relative subdirectory |
+| `run_as` | current | Run as this user; requires the module process to be root |
+| `timeout` / `max_memory_mb` | `300` s / `512` MB | Process-group timeout and `RLIMIT_AS`; also `max_repo_mb` (256), `max_output_bytes` (1 MB) |
+| `python` / `expected_sha256` | empty | Interpreter override / fail unless the script file hashes to this sha256 |
+| `cleanup` | `false` | Delete the checkout after the step; off so later steps can reuse it |
+
+## 4. Outputs, artifacts and results
+
+- Outputs published by `set_output()` are returned in the step result's `outputs` dict: reference
+  them downstream as `{{ <register>.outputs.<key> }}` (e.g. `{{ tag.outputs.tag }}`) or
+  `{{ ctx.steps['<step-name>'].outputs.<key> }}`. Hyphenated step names need subscript syntax.
+- Files written under the workspace are collected only when matched by the step's or stage's
+  `artifacts:` patterns. `workdir: workspace` (the default) makes relative paths land there;
+  `workdir: repo` is read-only.
+- Module result fields: `commit`, `repo`, `ref`, `script`, `sha256`, `rc`, `stdout`, `stderr`,
+  `outputs`, `artifacts`, `context`, `sandbox`, `network_isolated`, `pinned`.
+
+## Rules that bite
+
+- **The allow-list is empty by default.** If the step fails immediately with a host refusal, the
+  repository host is not in `modules.python_script.allowed_hosts` / `CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS`.
+- **Pin the commit.** A branch ref without `allow_unpinned: true` is refused; a pin that no longer
+  exists fails instead of falling back to the branch head.
+- **Only declared credentials exist.** `clearflight.credential("x")` raises unless `x` is in the
+  step/stage/workflow `credentials:` (or `user_credentials:` for personal tokens). Reading a
+  credential does not widen the log: secret values are masked, but never print them deliberately.
+- **The script runs with the service's Python interpreter.** A shebang line does not choose the
+  runtime; relative imports from the repository root need the script's own directory (already on
+  `sys.path`).
+- **The sandbox is not a container.** `allow_native`, subprocesses and network access hand more
+  reach to the code; close `allow_network` / `allow_subprocess` for scripts that do not need them,
+  and keep the release policy's `forbid_module` if only some authors may use the module.
+
+## Validate and confirm
+
+```bash
+# validate the workflow YAML before installing it
+jq -n --rawfile y pipeline.yml '{content: $y}' |
+  api -X POST "$BASE/api/v1/workflows/validate" -d @-
+# confirm the module is installed and visible
+api "$BASE/api/v1/modules" | jq '.[] | select(.name=="clearflight_python_script")'
+```
+
+## Checklist
+
+- [ ] Repository host is in the python_script allow-list
+- [ ] `ref` is a full commit sha (or `allow_unpinned: true` is intentional)
+- [ ] Credential names are declared on the step/stage/workflow, not inlined in `args`/`env`
+- [ ] Script reads context through `import clearflight`; no reads of sibling step internals
+- [ ] Outputs use `clearflight.set_output()`; downstream uses `{{ reg.outputs.key }}`
+- [ ] Artifacts are declared and do not contain credential plaintext
+- [ ] Step `timeout:` exceeds the script's expected runtime; workflow YAML validates
+- [ ] Network/subprocess/native switches match what the script actually needs

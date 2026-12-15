@@ -24,6 +24,7 @@ EXPECTED = {
     "clearflight-component-template",
     "clearflight-policy",
     "clearflight-evidence-template",
+    "clearflight-python-script",
 }
 
 
@@ -38,11 +39,13 @@ def _front(text: str) -> dict:
     return yaml.safe_load(match.group(1))
 
 
-def _yaml_block(text: str) -> dict:
-    match = re.search(r"```yaml\n(.*?)```", text, re.S)
-    if match is None:
-        raise AssertionError("SKILL.md carries no YAML example")
-    return yaml.safe_load(match.group(1))
+def _yaml_block(text: str, marker: str = "") -> dict:
+    blocks = [yaml.safe_load(b) for b in re.findall(r"```yaml\n(.*?)```", text, re.S)]
+    if marker:
+        blocks = [b for b in blocks if marker in str(b)]
+    if not blocks:
+        raise AssertionError(f"SKILL.md carries no YAML example matching {marker!r}")
+    return blocks[0]
 
 
 class TestAgentSkills(unittest.TestCase):
@@ -65,6 +68,13 @@ class TestAgentSkills(unittest.TestCase):
 
         result = WorkflowService().validate_text(yaml.safe_dump(
             _yaml_block(_text("clearflight-workflow")), sort_keys=False))
+        self.assertTrue(result["valid"], result["errors"])
+
+    def test_python_script_example_validates(self):
+        from clearflight.services.workflows import WorkflowService
+
+        result = WorkflowService().validate_text(yaml.safe_dump(
+            _yaml_block(_text("clearflight-python-script"), "stages"), sort_keys=False))
         self.assertTrue(result["valid"], result["errors"])
 
     def test_component_template_example_validates(self):

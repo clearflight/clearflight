@@ -105,6 +105,38 @@ Keys that exist, and nothing else:
 - Never inline a secret in `args` or `env`. Declare a credential name and reference it; values are
   injected only into that step's process.
 
+### Run context and credentials
+
+Every run has one context: initial variables, built-in metadata, manual-input submissions and the
+result of every step that already finished. Any later step can read it, across stages, and it is
+still queryable from the run detail page after the run ends. All persisted values are redacted.
+
+| What you want | Reference it as | Notes |
+| --- | --- | --- |
+| Workflow `vars` / launch params | `{{ version }}`, `{{ ctx.vars.version }}` | Quote versions in `vars`; a missing flat name renders empty |
+| Built-in run metadata | `{{ run_id }}`, `{{ workspace }}`, `{{ ctx.env.run_id }}` | `run_id`, `workflow`, `workspace`, `artifacts_dir`, `now`, `component`, `application_id`, `user`… |
+| Result of a step | `{{ ver.next_version }}` (its `register` name) or `{{ ctx.steps.bump.next_version }}` | `ctx.stages.<stage>.<step>` when two stages reuse a step name |
+| A step's own `outputs:` map | `{{ register_name.outputs.key }}` | For `clearflight_python_script`, values published with `clearflight.set_output()` land here |
+| Manual gate form values | `{{ inputs['deploy/confirm'].version }}` | Always subscript with `stage/step`; `{{ inputs.confirm.version }}` only when the step name is unique |
+| Declared credential field | `{{ cred.<name>.<field> }}` | e.g. `{{ cred.jenkins.password }}`; bracket form `{{ cred['my-api'].token }}` or underscore alias `{{ cred.my_api.token }}` for hyphenated names |
+
+- **Step names with `-` need subscript syntax**: `{{ ctx.steps['unit-test'].status }}`. The dotted
+  form `ctx.steps.unit_test` silently renders empty.
+- **Credentials are declared, never inlined.** Put `credentials: [name]` on the workflow, stage or
+  step (inner wins, merged by name); `user_credentials: [type]` resolves the run initiator's own
+  token and never falls back to an application credential. A missing credential fails preflight
+  before any stage starts. Only credentials declared for that step are exposed to it.
+- **What gets redacted.** Secret values registered for the run become `********` in logs, persisted
+  step `args`/results/outputs and context rows. Writing a secret into a workspace file is not
+  blocked at write time, but if the file matches `artifacts:` and contains an original secret value
+  the whole artifact batch is rejected (`ArtifactSecretError`); transformed values (base64, slices)
+  evade both. When a temporary secret file is unavoidable, `umask 077`, write it outside the
+  artifact glob, and delete it before the step ends.
+- **Seed values flow forward, not backward.** A step's `register` cannot overwrite `vars`/params or
+  built-ins; downstream steps read it from the context or the flat variable name. A failed or
+  skipped step still writes a state object (`status`, `failed`, `msg`), so `on_failure` stages can
+  read why.
+
 ### Running a build in Jenkins
 
 When the build already lives in Jenkins — its agents, its plugins, its credentials — do not
