@@ -7,13 +7,16 @@ using the _harness global settings (where the privilege drop is disabled).
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -103,6 +106,49 @@ def _local_repos(s: Settings) -> Repositories:
     pool = ConnectionPool(create_database(), pool_size=2)
     migrate(pool, s)
     return Repositories(pool)
+
+
+class _JenkinsStub(BaseHTTPRequestHandler):
+    """Just enough of Jenkins for clearflight_jenkins_executor to finish a build."""
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, body, status=200, content_type="application/json", headers=None):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path.startswith("/crumbIssuer/api/json"):
+            return self._send(json.dumps({"crumb": "abc123", "crumbRequestField": "Jenkins-Crumb"}),
+                              headers={"Set-Cookie": "JSESSIONID=xyz; Path=/"})
+        if path.startswith("/queue/item/"):
+            return self._send(json.dumps({"executable": {"number": 42, "url": "http://jk/build/42"}}))
+        if path.endswith("/consoleText"):
+            return self._send("started\nFinished: SUCCESS\n", content_type="text/plain")
+        if "/job/" in path and path.endswith("/api/json"):
+            return self._send(json.dumps({"building": False, "result": "SUCCESS", "duration": 12,
+                                          "timestamp": 1700000000000, "url": "http://jk/build/42"}))
+        return self._send(json.dumps({"message": "not found"}), status=404)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        self._send("{}", status=201, headers={"Location": "/queue/item/7/"})
+
+
+def _jenkins_stub() -> ThreadingHTTPServer:
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _JenkinsStub)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
 
 
 @unittest.skipUnless(ROOT_AND_USERADD, "requires root + useradd to run privilege drop tests")
@@ -280,6 +326,93 @@ class TestRunUser(unittest.TestCase):
                 self.assertEqual(path.stat().st_uid, uid, str(path))
         finally:
             engine.shutdown()
+
+    def test_a_jenkins_step_writes_and_collects_artifacts_as_the_runner(self):
+        """The Jenkins step under the deployment shape: module tree root:runner 750/640, the
+        module runs as clearflight-runner, and it writes its console log + report into the
+        runner-owned workspace. Also covers a rerun whose previous outputs are owned by root
+        (from an attempt that ran before the privilege drop worked): overwriting them must not
+        fail, and the step's `artifacts:` must collect the fresh files."""
+        from clearflight import modules
+        from clearflight.core.config import get_settings, set_settings
+
+        s = _settings(RUN_USER)
+        uid, gid = ensure_run_user(s)
+        self.assertIsNotNone(uid)
+        interp = _runner_python()
+        tmp = Path(s.data_dir).parent
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+
+        mod_dir = Path(s.module_dirs[0])
+        mod = mod_dir / "clearflight_jenkins_executor.py"
+        shutil.copyfile(ROOT / "modules" / "clearflight_jenkins_executor.py", mod)
+        os.chown(mod, 0, gid)
+        os.chmod(mod, 0o640)
+        os.chown(mod_dir, 0, gid)
+        os.chmod(mod_dir, 0o750)
+        os.chown(tmp, 0, gid)
+        os.chmod(tmp, 0o750)
+
+        saved = get_settings()
+        set_settings(s)
+        self.addCleanup(set_settings, saved)
+        modules.service(refresh=True)
+        self.addCleanup(lambda: modules.service(refresh=True))
+
+        srv = _jenkins_stub()
+        self.addCleanup(srv.shutdown)
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        wf = load_workflow_dict({
+            "name": "demote-jenkins", "trigger": "auto",
+            "stages": [{"name": "ci", "steps": [{
+                "name": "remote",
+                "module": "clearflight_jenkins_executor",
+                "args": {"url": base, "job": "platform/payments/service",
+                         "user": "ci", "api_token": "tok-123",
+                         "poll_interval": 1, "queue_timeout": 10, "build_timeout": 10},
+                "artifacts": [{"name": "console", "path": "jenkins/*.log"},
+                              {"name": "status", "path": "jenkins/*.json"}],
+            }]}],
+        })
+        repos = _local_repos(s)
+        with mock.patch.object(sys, "executable", interp):
+            engine = Engine(backend="local", settings=s, repos=repos)
+            try:
+                run = engine.run_sync(wf)
+                step = _step(repos, run["id"], "remote")
+                self.assertEqual(step["status"], "success", step.get("message"))
+                rows = repos.artifacts.list_by_run(run["id"])
+                self.assertEqual({r["label"] for r in rows}, {"console", "status"})
+                ws = Path(s.workspace_dir(run["id"]))
+                log = ws / "jenkins" / "platform-payments-service-42.log"
+                report = ws / "jenkins" / "platform-payments-service-42.json"
+                for path in (log, report):
+                    self.assertTrue(path.is_file(), path)
+                    self.assertEqual(path.stat().st_uid, uid, str(path))
+
+                # Previous outputs owned by root but inside a runner-owned directory: the
+                # per-step shallow check leaves them; the module's atomic replace must still
+                # succeed on rerun.
+                for path in (log, report):
+                    os.chown(path, 0, 0)
+                    os.chmod(path, 0o644)
+                first_finished = step.get("finished_at")
+                self.assertTrue(engine.submit_rerun(wf, run["id"], "ci", "remote"))
+                deadline = time.time() + 20
+                while time.time() < deadline:
+                    row = _step(repos, run["id"], "remote") or {}
+                    if (row.get("status") == "success"
+                            and row.get("finished_at") != first_finished):
+                        break
+                    time.sleep(0.1)
+                row = _step(repos, run["id"], "remote") or {}
+                self.assertEqual(row["status"], "success", row.get("message"))
+                self.assertEqual(log.stat().st_uid, uid)
+                self.assertEqual(report.stat().st_uid, uid)
+                self.assertEqual({r["label"] for r in repos.artifacts.list_by_run(run["id"])},
+                                 {"console", "status"})
+            finally:
+                engine.shutdown()
 
     def test_a_python_script_step_runs_end_to_end_as_the_runner(self):
         """The deployment shape for a script step: the module tree is root:runner 750/640, the

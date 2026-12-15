@@ -55,6 +55,7 @@ from __future__ import annotations
 import base64
 import http.cookiejar
 import json
+import tempfile
 import os
 import re
 import shlex
@@ -797,6 +798,32 @@ def _target_dir(workspace: Path, rel_dir: str) -> Path:
     return target
 
 
+def _write_text_atomic(path: Path, text: str) -> None:
+    """Write via a temp file in the same directory, then replace.
+
+    A rerun overwrites `<stem>.log` / `<stem>.json` from the previous attempt. After a partial
+    run (or a deployment that once executed a step as root) that file can belong to another
+    user and be read-only for us, even though the directory itself is writable: opening the
+    existing path for writing fails with EACCES, while creating a fresh entry and renaming it
+    over the old one only needs write permission on the directory. The rename also makes a
+    crash mid-write leave the previous report intact instead of a half-written JSON file.
+    """
+    tmp_name = ""
+    try:
+        fd, tmp_name = tempfile.mkstemp(prefix=".write-", dir=str(path.parent))
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, str(path))
+        tmp_name = ""
+    finally:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
 def write_outputs(workspace: Path, rel_dir: str, stem: str, console: str,
                   report: Dict[str, Any]) -> Tuple[str, str]:
     """Write `<stem>.log` (when there is a console) and `<stem>.json`; return relative paths."""
@@ -804,12 +831,12 @@ def write_outputs(workspace: Path, rel_dir: str, stem: str, console: str,
     log_rel = ""
     if console:
         path = root / f"{stem}.log"
-        path.write_text(console, encoding="utf-8")
+        _write_text_atomic(path, console)
         log_rel = path.relative_to(workspace).as_posix()
     report = dict(report)
     report["console_log"] = log_rel
     path = root / f"{stem}.json"
-    path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _write_text_atomic(path, json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     return log_rel, path.relative_to(workspace).as_posix()
 
 

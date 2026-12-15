@@ -502,6 +502,10 @@ class Engine:
         # off them: the worker resets the stages itself, and a scheduler tick in between would
         # judge a run whose stage rows still say "everything succeeded".
         self._rerunning: Set[str] = set()
+        # workspaces that already got the one-time full ownership sweep in this process. The
+        # first step of a run pays one recursive walk; later steps only do the cheap top-level
+        # scan. A process restart forgets the set, so recovery does the full sweep again.
+        self._handed_over: Set[str] = set()
         # "there was a wake while the driver was busy": the driver checks it before parking, so
         # an approval that lands during `_advance()` is not lost.
         self._dirty: Set[str] = set()
@@ -1336,6 +1340,7 @@ class Engine:
         artifacts.mkdir(parents=True, exist_ok=True)
         if self._run_user:
             self._ensure_workspace(workspace)
+            self._handed_over.add(str(workspace))
             self._chown(artifacts)
 
         self._ensure_seq(run_id)
@@ -2000,6 +2005,7 @@ class Engine:
         # privilege drop was enabled (or under another run user), the tree is not owned by the
         # account the steps run as; hand it over before running anything.
         self._ensure_workspace(workspace)
+        self._handed_over.add(str(workspace))
 
         missing_stages = sorted(st for st in by_stage if st not in db_stages)
         if missing_stages:
@@ -2711,7 +2717,16 @@ class Engine:
         # step's first write. The root plus its direct children are checked; a mismatch in a
         # child (e.g. a root-owned `jenkins/`) is handed over recursively.
         if self._run_user:
-            self._ensure_workspace(workspace, shallow=True)
+            # Once per process per workspace do the full recursive sweep (a tree can hold
+            # root-owned files inside a directory that is already runner-owned); inside a
+            # running step loop the cheap top-level scan is enough and avoids walking a large
+            # checkout on every step.
+            key = str(workspace)
+            if key in self._handed_over:
+                self._ensure_workspace(workspace, shallow=True)
+            else:
+                self._ensure_workspace(workspace)
+                self._handed_over.add(key)
         if wf is None:
             wf = self._run_workflows.get(run_id)
         self._warn_renamed_ctx(run_id, f"{stage.name}/{step.name}",
