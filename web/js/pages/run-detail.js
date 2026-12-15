@@ -1110,7 +1110,12 @@ function artifactsTab(run) {
     h('div.card__head',
       h('div.card__title', t('Artifacts ({p0})', { p0: items.length })),
       h('div.card__sub', t('Text artifacts can be previewed; other types can be downloaded'))),
-    h('div.card__body', ArtifactList(items, { onPreview: previewArtifact, runId: run.id })));
+    h('div.card__body', ArtifactList(items, {
+      onPreview: previewArtifact,
+      // Same helper as the stage chips: the tab link used to be hand-built without the
+      // tenant query, so it 404'd whenever the run belonged to a non-default application.
+      onDownload: (a) => api.downloadUrl(run.id, a.rel_path),
+    })));
 }
 
 /* ---------------------------------------------------------------- ledger tab

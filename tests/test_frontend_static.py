@@ -252,6 +252,31 @@ class TestNoShadowingOfT(unittest.TestCase):
                          + "\n".join(bad))
 
 
+class TestDownloadLinksAreBuiltByTheApiHelper(unittest.TestCase):
+    """An `<a href>` cannot send headers, so download URLs carry `application_id` (and the
+    application secret when one is set) in the query string. `api.downloadUrl()` adds it;
+    a hand-built URL does not, and 404s for every run outside the default application.
+
+    This is a regression test: the Artifacts tab hand-built its link while the Overview
+    chips used the helper, so one download worked and the other returned 404.
+    """
+
+    DOWNLOAD_RE = re.compile(r"artifacts/download")
+
+    def test_no_page_hand_builds_an_artifact_download_url(self):
+        bad = []
+        for path in sorted(WEB.rglob("*.js")):
+            if "i18n" in path.parts or path.name == "api.js":
+                continue
+            src = _strip_comments(path.read_text(encoding="utf-8"))
+            for m in self.DOWNLOAD_RE.finditer(src):
+                bad.append(f"{path.relative_to(ROOT)}:{_line_of(src, m.start())}")
+        self.assertEqual(
+            bad, [],
+            "Build artifact download links with api.downloadUrl() so the tenant query is attached:\n"
+            + "\n".join(bad))
+
+
 class TestDetectorItself(unittest.TestCase):
     """The detector itself must be tested too.
 

@@ -1356,13 +1356,13 @@ const ART_KIND_ICON = {
   file: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h7l5 5V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M13 3.5V9h5"/></svg>',
 };
 
-export function ArtifactList(items, { onPreview, runId }) {
+export function ArtifactList(items, { onPreview, onDownload }) {
   const box = h('div.art-list');
   renderList(box, items, {
     key: (a) => a.id,
-    create: (a) => artRow(a, runId, onPreview),
+    create: (a) => artRow(a, onPreview, onDownload),
     update: (node, a) => {
-      const fresh = artRow(a, runId, onPreview);
+      const fresh = artRow(a, onPreview, onDownload);
       node.replaceWith(fresh);
       return fresh;
     },
@@ -1370,8 +1370,9 @@ export function ArtifactList(items, { onPreview, runId }) {
   return box;
 }
 
-function artRow(a, runId, onPreview) {
+function artRow(a, onPreview, onDownload) {
   const canPreview = a.kind === 'text';
+  const downloadUrl = typeof onDownload === 'function' ? onDownload(a) : null;
   return h('div.art-item', { 'data-key': a.id },
     h('span.art-item__icon', { html: ART_KIND_ICON[a.kind] || ART_KIND_ICON.file }),
     h('div.grow',
@@ -1382,8 +1383,8 @@ function artRow(a, runId, onPreview) {
       canPreview
         ? h('button.btn.btn--sm', { onclick: () => onPreview && onPreview(a) }, t('Preview'))
         : null,
-      runId
-        ? h('a.btn.btn--sm', { href: `/api/v1/runs/${runId}/artifacts/download?path=${encodeURIComponent(a.rel_path)}`, target: '_blank', rel: 'noopener' }, t('Download'))
+      downloadUrl
+        ? h('a.btn.btn--sm', { href: downloadUrl, target: '_blank', rel: 'noopener' }, t('Download'))
         : null));
 }
 
