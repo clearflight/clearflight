@@ -327,6 +327,43 @@ class TestRunUser(unittest.TestCase):
         finally:
             engine.shutdown()
 
+    def test_runner_can_traverse_data_parents_created_under_umask_027(self):
+        """Settings.ensure_dirs creates data/workspaces/runs under the service's umask. With
+        `umask 027` those parents are 0750 root:root: the runner-owned workspace below cannot
+        be entered, so `mkdir workspace/jenkins` fails with EACCES on that path even though the
+        workspace itself is 0755 clearflight-runner. The engine must hand the parents to the
+        runner's group (0750 root:run-gid) just like install.sh does for the data dir."""
+        s = _settings(RUN_USER)
+        uid, gid = ensure_run_user(s)
+        self.assertIsNotNone(uid)
+        tmp = Path(s.data_dir).parent
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        os.chown(tmp, 0, gid)
+        os.chmod(tmp, 0o750)
+        # Reproduce `umask 027` for the dirs ensure_dirs() just created.
+        for d in (s.data_dir, s.logs_dir, s.runs_dir, s.workspaces_dir):
+            os.chown(d, 0, 0)
+            os.chmod(d, 0o750)
+        repos = _local_repos(s)
+        wf = load_workflow_dict({
+            "name": "umask-workspace", "trigger": "auto",
+            "stages": [{"name": "s1", "steps": [{
+                "name": "write", "module": "shell",
+                "args": {"cmd": "mkdir -p \"$CLEARFLIGHT_WORKSPACE/jenkins\" && "
+                               "echo ok > \"$CLEARFLIGHT_WORKSPACE/jenkins/out.txt\" && id -un"},
+            }]}],
+        })
+        engine = Engine(backend="local", settings=s, repos=repos)
+        try:
+            for d in (s.data_dir, s.logs_dir, s.runs_dir, s.workspaces_dir):
+                self.assertEqual(d.stat().st_gid, gid, str(d))
+            run = engine.run_sync(wf)
+            step = _step(repos, run["id"], "write")
+            self.assertEqual(step["status"], "success", step.get("message"))
+            self.assertEqual((step.get("stdout") or "").strip(), RUN_USER)
+        finally:
+            engine.shutdown()
+
     def test_a_jenkins_step_writes_and_collects_artifacts_as_the_runner(self):
         """The Jenkins step under the deployment shape: module tree root:runner 750/640, the
         module runs as clearflight-runner, and it writes its console log + report into the

@@ -461,6 +461,7 @@ class Engine:
         # privilege-drop identity: empty when disabled / user missing (child keeps
         # the current identity)
         self._run_user, self._run_group = self._resolve_demote()
+        self._prepare_run_dirs()
         # context write sequence: contiguous seq per run (not MAX(seq)+1, which would
         # be a read-modify-write race)
         self._ctx_seq: Dict[str, int] = {}
@@ -527,6 +528,44 @@ class Engine:
             return "", ""
         group = (self.settings.run_group or "").strip()
         return user, group
+
+    def _prepare_run_dirs(self) -> None:
+        """Make the run-volume parents traversable by the step user.
+
+        `Settings.ensure_dirs()` creates data/workspaces/runs with whatever umask the service
+        happens to have. Under `umask 027` (common for hardened systemd units) those parents
+        become 0750 root:root, so a runner-owned workspace still cannot be entered: `mkdir
+        <workspace>/jenkins` fails with EACCES naming `/var/lib/clearflight/workspaces/<id>/
+        jenkins` even though the workspace itself belongs to the runner. Keep the parents
+        root-owned with mode 0750 and the runner's group, the same shape install.sh sets on
+        the data dir; only that group can traverse, nobody gets write access.
+        """
+        if not self._run_user or not hostenv.is_root():
+            return
+        try:
+            import pwd
+
+            gid = pwd.getpwnam(self._run_user).pw_gid
+        except (KeyError, ImportError):
+            return
+        if self._run_group:
+            try:
+                import grp
+
+                gid = grp.getgrnam(self._run_group).gr_gid
+            except (KeyError, ImportError):
+                pass
+        s = self.settings
+        for d in (s.data_dir, s.logs_dir, s.runs_dir, s.workspaces_dir):
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+                st = d.stat()
+                if st.st_uid != 0 or st.st_gid != gid:
+                    os.chown(d, 0, gid)
+                if (st.st_mode & 0o7777) != 0o750:
+                    os.chmod(d, 0o750)
+            except OSError as exc:
+                _log.warning("cannot prepare directory %s for %s: %s", d, self._run_user, exc)
 
     def _chown(self, path: Path) -> None:
         """chown the run-level directories to the privilege-drop user; failure does not block

@@ -125,7 +125,7 @@ fi
 
 # ---------------------------------------------------------------- 4 data and secret
 log "4/6 data directory and runtime config"
-mkdir -p "$DATA_DIR" "$DATA_DIR/logs"
+mkdir -p "$DATA_DIR" "$DATA_DIR/logs" "$DATA_DIR/runs" "$DATA_DIR/workspaces"
 chmod 750 "$DATA_DIR"
 
 if ! id "$RUN_USER" >/dev/null 2>&1; then
@@ -161,9 +161,15 @@ if getent group docker >/dev/null 2>&1; then
 fi
 RUN_GID="$(id -g "$RUN_USER")"
 # Steps run as $RUN_USER and chdir into workspaces under $DATA_DIR, so the run group needs
-# traverse (x) on the data dir. It stays root-owned and 0750: no other account can enter.
-chown root:"$RUN_GID" "$DATA_DIR"
-chmod 750 "$DATA_DIR"
+# traverse (x) on the data dir *and on every parent below it*: workspaces/, runs/ and logs/ are
+# created by the service under its umask, and `umask 027` leaves them 0750 root:root -- a
+# runner-owned workspace then still fails with `Permission denied: .../<run>/jenkins` because
+# the runner cannot enter workspaces/. All four stay root-owned and 0750 (root + run group);
+# nobody else can enter and the runner gets no write access to the parents.
+for _d in "$DATA_DIR" "$DATA_DIR/logs" "$DATA_DIR/runs" "$DATA_DIR/workspaces"; do
+  chown root:"$RUN_GID" "$_d"
+  chmod 750 "$_d"
+done
 chown root:"$RUN_GID" "$APP_DIR"
 chmod 750 "$APP_DIR"          # root + the step user; nobody else may even traverse it
 if [[ -d "$APP_DIR/modules" ]]; then
