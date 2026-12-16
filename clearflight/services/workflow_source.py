@@ -31,6 +31,9 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from ..core.config import Settings
+from ..core.logging import get_logger
+
+_log = get_logger("clearflight.workflows")
 
 # Directory name of the git checkout (relative to the app directory)
 WORKFLOW_REPO_DIRNAME = "workflow_repo"
@@ -118,6 +121,18 @@ def app_settings(base: Settings, app_id: str, repos: Any = None) -> Settings:
     d = source_dir(base, app_id, app)
     if d is None:
         return s
+    # A new instance may have the database (with a pinned rev) but a fresh local disk. Restore
+    # the checkout lazily on the first lookup instead of making the user sync by hand. Only a
+    # missing checkout is restored, and at the recorded rev; an existing checkout is never
+    # pulled here.
+    try:
+        if ((app.get("workflow_rev") or "").strip()
+                and not (repo_dir(base, app_id) / ".git").exists()):
+            from .workflow_sync import WorkflowSyncService
+
+            WorkflowSyncService(repos, base).ensure_checkout(app_id)
+    except Exception as exc:      # restore is best-effort; listing still reports not found
+        _log.warning("Workflow checkout restore for app %s failed: %s", app_id, exc)
     s.workflow_dirs = [d]
     return s
 

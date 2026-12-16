@@ -192,6 +192,55 @@ class TestSyncFromRepo(RepoTestCase):
                          WF_V2)
 
 
+class TestRestoreMissingCheckout(RepoTestCase):
+    """A new instance has the database but an empty local disk: the checkout must come back
+    by itself, at the recorded rev, without a manual sync."""
+
+    def test_missing_checkout_is_restored_at_the_pinned_rev(self):
+        import shutil
+
+        from clearflight.services.workflows import WorkflowService
+
+        src = self.tmp / "src-restore"
+        rev1 = make_repo(src, {"repo-wf.yml": WF_V1})
+        app_id = "700000000000017"
+        self.register(app_id, "restore-app", workflow_repo=str(src))
+        rev2 = commit(src, {"repo-wf.yml": WF_V2})
+        self.assertNotEqual(rev1, rev2)
+
+        # simulate moving the service to a fresh instance: checkout directory gone
+        shutil.rmtree(repo_dir(SETTINGS, app_id))
+
+        s = app_settings(SETTINGS, app_id, repos())
+        workflows = WorkflowService(s).list()
+        self.assertIn("repo-wf", [w["name"] for w in workflows])
+        # restored content is the pinned commit, not the repository's current HEAD
+        self.assertEqual((repo_dir(SETTINGS, app_id) / "repo-wf.yml").read_text(encoding="utf-8"),
+                         WF_V1)
+        self.assertEqual(self.svc.get(app_id)["workflow_rev"], rev1)
+
+    def test_unavailable_pinned_rev_falls_back_to_branch_head(self):
+        import shutil
+
+        from clearflight.services.workflows import WorkflowService
+
+        src = self.tmp / "src-restore-fallback"
+        make_repo(src, {"repo-wf.yml": WF_V1})
+        app_id = "700000000000018"
+        self.register(app_id, "restore-fallback", workflow_repo=str(src))
+        rev2 = commit(src, {"repo-wf.yml": WF_V2})
+        shutil.rmtree(repo_dir(SETTINGS, app_id))
+        # a rev that does not exist in the repository (e.g. history was rewritten)
+        repos().applications.update(app_id, workflow_rev="0" * 40)
+
+        s = app_settings(SETTINGS, app_id, repos())
+        names = [w["name"] for w in WorkflowService(s).list()]
+        self.assertIn("repo-wf", names)
+        self.assertEqual((repo_dir(SETTINGS, app_id) / "repo-wf.yml").read_text(encoding="utf-8"),
+                         WF_V2)
+        self.assertEqual(self.svc.get(app_id)["workflow_rev"], rev2)
+
+
 class TestSyncFailures(RepoTestCase):
     def test_bad_url_rejected(self):
         with self.assertRaises(AppError) as ctx:

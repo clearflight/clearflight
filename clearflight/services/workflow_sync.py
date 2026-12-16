@@ -39,7 +39,7 @@ from ..core.logging import get_logger
 from ..repositories import Repositories, get_repositories
 from .errors import BadRequest, NotFound
 from .git_credentials import GitCredentialEnv, hide_command
-from .workflow_source import repo_dir, validate_repo_url
+from .workflow_source import SOURCE_GIT, repo_dir, source_kind, validate_repo_url
 
 _log = get_logger("clearflight.sync")
 
@@ -105,10 +105,53 @@ class WorkflowSyncService:
             details={"repo": repo, "branch": branch, "ok": True, "rev": rev[:12]})
         return {"application_id": app_id, "ok": True, "rev": rev, "error": ""}
 
+    def ensure_checkout(self, app_id: str, actor: str = "") -> bool:
+        """Restore a missing local checkout without changing the pinned rev.
+
+        A new service instance often has the database but a fresh local disk: the app still
+        remembers `workflow_rev`, while `data_dir/apps/<id>/workflow_repo` does not exist.
+        Without this, every workflow lookup fails with "Workflow not found" until someone
+        clicks Sync again. Here we clone again and check out the **recorded** rev, so the
+        instance sees exactly the content that was synced -- not a sneaky pull of newer
+        commits. If the pinned commit is no longer available (force-push / rewritten history)
+        we fall back to the configured branch head and update the stored rev to match.
+        """
+        app = self.repos.applications.get(app_id)
+        if not app or source_kind(app) != SOURCE_GIT:
+            return False
+        pinned = (app.get("workflow_rev") or "").strip()
+        if not pinned:
+            return False
+        dest = repo_dir(self.settings, app_id)
+        if (dest / ".git").exists():
+            return False
+        with _app_lock(app_id):
+            app = self.repos.applications.get(app_id) or app
+            if (dest / ".git").exists():
+                return False
+            repo = (app.get("workflow_repo") or "").strip()
+            try:
+                url = validate_repo_url(repo)
+            except ValueError as exc:
+                _log.warning("Cannot restore workflow checkout for app %s: %s", app_id, exc)
+                return False
+            branch = (app.get("workflow_branch") or "").strip() or "main"
+            try:
+                restored = self._checkout(url, branch, dest, app, pinned=pinned)
+            except Exception as exc:      # every failure lands in sync_error; no escaping
+                msg = str(exc) or exc.__class__.__name__
+                self.repos.applications.update_sync_state(app_id, error=_truncate(msg))
+                _log.warning("Restoring workflow checkout for app %s failed: %s", app_id, msg)
+                return False
+            self.repos.applications.update_sync_state(app_id, rev=restored)
+        _log.info("Restored workflow checkout for app %s rev=%s (pinned=%s)",
+                  app_id, restored[:12], pin_short(pinned))
+        return True
+
     # ---------------------------------------------------------------- git
 
     def _checkout(self, url: str, branch: str, dest: Path,
-                  app: Dict[str, Any]) -> str:
+                  app: Dict[str, Any], pinned: str = "") -> str:
         if shutil.which("git") is None:
             raise BadRequest("Git is not installed on the server, cannot sync the workflow "
                              "repository")
@@ -137,7 +180,36 @@ class WorkflowSyncService:
                         f"Directory already exists and is not empty, and it is not a git "
                         f"repository: {dest} (clean it up and retry)")
                 self._run(["git", "clone", "--branch", branch, url, str(dest)], env)
+                if pinned:
+                    self._restore_pinned(dest, branch, pinned, env)
             return _rev(dest, env)
+
+    def _restore_pinned(self, dest: Path, branch: str, pinned: str,
+                        env: Dict[str, str]) -> None:
+        """Put a fresh clone back on the recorded commit; fall back to branch HEAD."""
+        if self._detach(dest, pinned, env):
+            return
+        # The branch clone normally has full history, but the commit may live outside the
+        # fetched refs (e.g. synced from another branch before it was reconfigured)
+        try:
+            self._run(["git", "-C", str(dest), "fetch", "origin", pinned], env)
+        except Exception:      # noqa: BLE001 - fallback below decides the outcome
+            pass
+        if self._detach(dest, pinned, env):
+            return
+        _log.warning(
+            "Pinned workflow rev %s is not available in %s; restoring %s HEAD instead",
+            pin_short(pinned), dest, branch)
+
+    def _detach(self, dest: Path, rev: str, env: Dict[str, str]) -> bool:
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(dest), "checkout", "--detach", rev],
+                capture_output=True, text=True, timeout=60, env=env,
+                stdin=subprocess.DEVNULL)
+        except Exception:      # noqa: BLE001 - caller falls back
+            return False
+        return proc.returncode == 0
 
     def _run(self, cmd: List[str], env: Dict[str, str]) -> str:
         timeout = int(self.settings.workflow_sync_timeout or 300)
@@ -169,6 +241,10 @@ def _rev(dest: Path, env: Dict[str, str]) -> str:
     except Exception:
         return ""
     return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def pin_short(rev: str) -> str:
+    return (rev or "")[:12]
 
 
 def _truncate(text: str) -> str:
