@@ -30,7 +30,7 @@ from ..services import versions
 from .component_templates import (ComponentTemplateService, field_issues, validate_custom)
 from .errors import AppError, BadRequest, Conflict, FieldValidation, NotFound
 from .git_credentials import GitCredentialEnv
-from .git_probe import DEFAULT_TIMEOUT, probe, validate_build_file
+from .git_probe import DEFAULT_TIMEOUT, READ_FILE_TIMEOUT, probe, validate_build_file
 from .labels import MAX_BATCH, MAX_LABELS, clean_labels, merge_labels
 from .workflow_source import app_settings, validate_repo_url
 
@@ -376,7 +376,7 @@ class ComponentService:
         return {"component": name, "repo": repo, **meta}
 
     def file_version(self, name: str, branch: str = "",
-                     timeout: float = DEFAULT_TIMEOUT) -> Dict[str, Any]:
+                     timeout: float = READ_FILE_TIMEOUT) -> Dict[str, Any]:
         """Read the version from the component's build file on a branch. Never raises.
 
         Called by the release dialog after the user picks a branch: a shallow clone reads

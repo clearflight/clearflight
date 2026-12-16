@@ -1577,7 +1577,12 @@ export async function openRelease(comp) {
   };
 
   const pickBranchVersion = async (branch, { auto = false } = {}) => {
-    if (!comp.build_file) return;
+    if (!comp.build_file) {
+      // Say it instead of leaving the strip blank: with a version already suggested by
+      // next-version, a blank strip looks like "read it and it matched nothing".
+      buildVersionHost.textContent = fileVersionMessage({ error: 'no_file' });
+      return;
+    }
     // Auto-read fills the version from the repository when the dialog opens; a value the user
     // has already edited by hand must never be overwritten by it.
     if (auto && versionTouched) return;
@@ -1617,6 +1622,10 @@ export async function openRelease(comp) {
     }
     const tags = r.tags || [];
     const branches = r.branches || [];
+    // A remote whose HEAD is not advertised by ls-remote still returns branches[]; the select
+    // would visually show its first option while r.branch stayed empty, and the auto-read was
+    // skipped because it required r.branch. Treat that first option as the selected branch.
+    const branch = r.branch || branches[0] || '';
     const branchCtl = branches.length > 0
       ? h('select.select.select--sm', {
         'aria-label': t('Branch'),
@@ -1624,10 +1633,10 @@ export async function openRelease(comp) {
         onchange: (e) => pickBranchVersion(e.target.value),
       }, ...branches.map((b) => {
         const o = h('option', { value: b }, `⎇ ${b}`);
-        if (b === r.branch) o.selected = true;
+        if (b === branch) o.selected = true;
         return o;
       }))
-      : h('span.chip.chip--mono', r.branch ? `⎇ ${r.branch}` : t('branch —'));
+      : h('span.chip.chip--mono', branch ? `⎇ ${branch}` : t('branch —'));
     refsHost.replaceChildren(
       h('span.comp-refs__label', t('Repository')),
       branchCtl,
@@ -1650,8 +1659,8 @@ export async function openRelease(comp) {
     // Read the default branch's build-file version as soon as the refs arrive, so the version
     // box reflects what the repository actually declares — not only after the user re-picks a
     // branch (a single-branch repository can never trigger a change event).
-    if (comp.build_file && r.branch && !versionTouched) {
-      pickBranchVersion(r.branch, { auto: true });
+    if (comp.build_file && branch && !versionTouched) {
+      pickBranchVersion(branch, { auto: true });
     }
   };
 

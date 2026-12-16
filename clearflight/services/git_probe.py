@@ -33,6 +33,10 @@ from ..core.logging import get_logger
 _log = get_logger("clearflight.git_probe")
 
 DEFAULT_TIMEOUT = 8.0
+#: `read_file_version` runs a shallow clone (unlike probe's `ls-remote`): a real repository,
+#: especially over a corporate remote, easily needs more than the 8 seconds that suffice for
+#: listing refs. Timing out there made the version box silently stay at the next-patch guess.
+READ_FILE_TIMEOUT = 30.0
 CACHE_TTL = 60.0
 MAX_TAGS = 50
 MAX_BRANCHES = 100
@@ -415,7 +419,7 @@ def _msbuild_version(content: str) -> str:
 
 
 def read_file_version(repo: str, branch: str, path: str,
-                      timeout: float = DEFAULT_TIMEOUT,
+                      timeout: float = READ_FILE_TIMEOUT,
                       extra_env: Optional[Dict[str, str]] = None,
                       credential_configured: bool = False) -> Dict[str, Any]:
     """Read the build file on a branch and return its version. Never raises.
