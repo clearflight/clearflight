@@ -169,9 +169,12 @@ options:
     default: true
   allow_subprocess:
     description:
-      - Let the script start processes (subprocess, os.system, os.exec, fork). It is on by default,
-        for the same reason the network is - custom behaviour usually means running a tool that
-        only ships as a binary.
+      - Let the script start processes through `subprocess`. It is on by default, for the same
+        reason the network is - custom behaviour usually means running a tool that only ships
+        as a binary.
+      - Direct `os` process APIs (`os.system`, `os.popen`, `os.exec*`, `os.spawn*`, `os.fork*`,
+        `os.posix_spawn*`) are always refused, even when this is true; use `subprocess` if a
+        child process is really needed.
       - Set it to false to refuse every spawn at the call site (the Python audit hook). Children
         inherit the read-only system, the rlimits and the demoted user either way, so this switch
         decides whether the script may start a process, not what that process can reach.

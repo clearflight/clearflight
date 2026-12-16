@@ -207,7 +207,7 @@ All options go under `args:` on the step.
 | `allow_unpinned` | `false` | Permit a tag or branch as `ref` (they can move between runs) |
 | `protect_system` | `true` | Mount the interpreter, site-packages, `/etc`, `/bin` and service code read-only. Only the workspace and a private `/tmp` stay writable; fails when the host cannot provide the namespace |
 | `allow_network` | `true` | `false` puts the script in an empty network namespace (hard guarantee) |
-| `allow_subprocess` | `true` | `false` refuses every `subprocess`/`os.system`/fork at the audit hook |
+| `allow_subprocess` | `true` | `false` refuses every `subprocess`/audit-hook spawn; direct `os.system`/`os.popen`/`os.exec*`/`os.spawn*`/`os.fork*` are always refused |
 | `allow_native` | `false` | Allow `ctypes` native library loading; leave off unless required |
 | `writable_paths` | `[]` | Extra writable directories, must resolve inside the workspace |
 | `env` | `{}` | Extra environment variables for the script |

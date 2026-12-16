@@ -309,6 +309,53 @@ class Guard:
                     done[id(fn)] = wrapped
                 setattr(module, name, wrapped)
 
+    def _install_os_process_wrappers(self) -> None:
+        """Refuse the direct `os` process APIs even when subprocesses are allowed.
+
+        These functions bypass Python-level policy points (and `os.system`/`popen` hide a
+        shell), so the only supported way to start a child process is `subprocess`, which
+        remains governed by `allow_subprocess`. Wrapping both `os` and `posix` closes the
+        aliases.
+        """
+        import posix
+
+        prefixes = ("exec", "spawn", "fork", "posix_spawn")
+        names = {"system", "popen"}
+        done: dict = {}
+        for module in (os, posix):
+            for name in dir(module):
+                if name not in names and not name.startswith(prefixes):
+                    continue
+                fn = getattr(module, name, None)
+                if not callable(fn) or getattr(fn, "__clearflight_guard__", False):
+                    continue
+                wrapped = done.get(id(fn))
+                if wrapped is None:
+                    wrapped = self._wrap_os_process(module.__name__, name, fn)
+                    done[id(fn)] = wrapped
+                try:
+                    setattr(module, name, wrapped)
+                except (AttributeError, TypeError):  # pragma: no cover - read-only alias
+                    pass
+
+    def _wrap_os_process(self, module_name: str, name: str, fn):
+        guard = self
+
+        def wrapper(*args, **kwargs):
+            if not guard._suspend:
+                guard.denials += 1
+                raise PermissionError(
+                    f"clearflight_python_script: {module_name}.{name} is not allowed "
+                    "(direct os process APIs are disabled; use subprocess when "
+                    "allow_subprocess is true)")
+            return fn(*args, **kwargs)
+
+        wrapper.__name__ = name
+        wrapper.__doc__ = getattr(fn, "__doc__", None)
+        wrapper.__clearflight_guard__ = True
+        return wrapper
+
     def install(self) -> None:
         sys.addaudithook(self.hook)
         self._install_dirfd_wrappers()
+        self._install_os_process_wrappers()

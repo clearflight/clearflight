@@ -573,6 +573,27 @@ class TestRuntime(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("FORK DENIED", proc.stdout)
 
+    def test_dangerous_os_process_calls_are_always_denied(self):
+        """Direct os process APIs are refused even when subprocess is granted."""
+        proc, _ = self._run("""
+            import os
+            def attempt(label, fn):
+                try:
+                    fn()
+                    print(label, "ALLOWED")
+                except PermissionError as exc:
+                    print(label, "DENIED", "direct os process APIs" in str(exc))
+            attempt("system", lambda: os.system("/bin/true"))
+            attempt("popen", lambda: os.popen("/bin/true"))
+            attempt("fork", lambda: os.fork())
+            attempt("execv", lambda: os.execv("/bin/true", ["/bin/true"]))
+            attempt("spawnv", lambda: os.spawnv(os.P_WAIT, "/bin/true", ["/bin/true"]))
+            attempt("posix_spawn", lambda: os.posix_spawn("/bin/true", ["/bin/true"], {}))
+        """, policy={"write_roots": [str(self.ws)], "allow_subprocess": True})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for name in ("system", "popen", "fork", "execv", "spawnv", "posix_spawn"):
+            self.assertIn(f"{name} DENIED True", proc.stdout)
+
     def test_without_a_context_file_the_sdk_is_empty_but_present(self):
         proc, _ = self._run("""
             import clearflight
