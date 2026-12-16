@@ -1406,7 +1406,6 @@ export async function openRelease(comp) {
     // branch (read below). Until it arrives the box stays empty instead of showing a
     // "last version +1 patch" value that may not match the repository at all.
     version: '',
-    backend: '',
   };
   let versionTouched = false;
 
@@ -1756,12 +1755,6 @@ export async function openRelease(comp) {
         versionInput,
         versionErr),
       h('div.field', paramsHost),
-      h('label.field',
-        h('span.field__label', t('Execution backend')),
-        h('select.select', { onchange: (e) => { form.backend = e.target.value; } },
-          h('option', { value: '', selected: true }, t('Use server default')),
-          h('option', { value: 'ansible' }, 'ansible-runner'),
-          h('option', { value: 'local' }, t('Built-in executor')))),
       err),
     actions: [
       { label: t('Cancel'), onClick: ({ close }) => close() },
@@ -1795,7 +1788,6 @@ export async function openRelease(comp) {
               pipeline: (pipe && (pipe.name || pipe.path)) || '',
               env: form.env,
               params: got.params,
-              backend: form.backend || null,
             });
             toast(t('{p0} {p1} → {p2} started', { p0: rel.component, p1: rel.version, p2: rel.env }), { title: t('Release created'), kind: 'success' });
             close();
