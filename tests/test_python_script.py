@@ -611,7 +611,7 @@ class TestWorkflowStep(unittest.TestCase):
             clearflight.set_output("tag", clearflight.var("image") + "-1")
         """), encoding="utf-8")
         (repo / "scripts" / "fetch_artifact.py").write_text(textwrap.dedent("""
-            import json
+            import json, os
             from pathlib import Path
             import clearflight
             rel = clearflight.var("artifact_name")
@@ -619,6 +619,7 @@ class TestWorkflowStep(unittest.TestCase):
             print("RESTORED:" + path)
             print("CONTENT:" + Path(path).read_text())
             print("NAMES:" + json.dumps(clearflight.artifacts, sort_keys=True))
+            print("ENV_TOKEN:" + os.environ.get("CLEARFLIGHT_ARTIFACT_TOKEN", ""))
             clearflight.set_output("restored", path)
         """), encoding="utf-8")
         (repo / "scripts" / "subproc_guard.py").write_text(textwrap.dedent("""
@@ -837,6 +838,10 @@ stages:
         script_out = fetch["stdout"] or ""
         self.assertIn("CONTENT:artifact-bytes", script_out)
         self.assertIn('"build": {"report": ["out/report.json"]}', script_out)
+        # The artifact broker token reaches the script through its environment, but dumping
+        # os.environ must not put it in the persisted output in clear.
+        self.assertIn("ENV_TOKEN:********", script_out)
+        self.assertNotRegex(script_out, r"ENV_TOKEN:[0-9a-f]{32}")
         restored = Path(SETTINGS.workspace_dir(run_id)) / "out" / "report.json"
         self.assertTrue(restored.is_file(), "the broker did not restore the file to the workspace")
         self.assertEqual(restored.read_text(), "artifact-bytes")

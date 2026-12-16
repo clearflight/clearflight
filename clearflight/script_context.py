@@ -300,6 +300,9 @@ class ArtifactBroker:
         self.workspace = Path(workspace).resolve()
         self.owner = owner
         self.token = uuid.uuid4().hex
+        # This token travels in the script's environment so the SDK can authenticate to this
+        # broker; a script that dumps os.environ must still not leak it into the run log.
+        redact.register(run_id, [self.token], force=True)
         self._store = store
         tmp_root = self.workspace / ".clearflight-tmp"
         tmp_root.mkdir(parents=True, exist_ok=True)
