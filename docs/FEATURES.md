@@ -439,6 +439,27 @@ fill gaps by writing another CLI.
 proxy trust chain, whole-database backup, CI / lint on every commit, multiple instances, per-application
 quotas, and component version history.
 
+**Python-step guard hardening** (backlog, not implemented): the audit hook is a Python-level refusal,
+so these gaps remain around `clearflight_python_script`:
+
+- cross-process operations: `os.kill` / `os.killpg` / `os.pidfd_open`, `os.setpriority` and
+  `resource.prlimit` can affect other same-uid processes (including concurrent steps); restrict them
+  to the script's own pid (`os.kill` and `resource.prlimit` emit audit events, the others need wrappers);
+- native-code bypasses: `cffi`'s `ffi.dlopen()` does not emit `ctypes.dlopen`, and importing an
+  extension module (`importlib` loading a `.so` from a writable root) only emits `import`, so both
+  slip past `allow_native: false`;
+- `_posixsubprocess.fork_exec` called directly bypasses the `subprocess.Popen` audit event when
+  `allow_subprocess: false`;
+- `os.setxattr` / `os.removexattr` are not in the guarded path events;
+- C extensions (`sqlite3`, `multiprocessing.shared_memory` writing `/dev/shm`) are invisible to the
+  audit hook — only the read-only mount namespace and the writable roots constrain them;
+- the OS layer would carry the real guarantee: seccomp (no `kill` other than self, `prlimit64`,
+  `setpriority`, `ptrace`, `process_vm_readv`, `pidfd_*`, `mknod`, `setxattr`, `keyctl`, `bpf`,
+  `mount`, `unshare`), cgroup v2 for memory/pids/cpu, a uid or user namespace per step, `hidepid=2`
+  on `/proc`, private `/dev/shm` and `/tmp`, and stripping `CLEARFLIGHT_ARTIFACT_*` from subprocess
+  environments. Note that with `allow_subprocess: true` (the default) a child interpreter has no
+  audit hook at all, and the in-process `Guard` itself can be found through `gc` introspection.
+
 ---
 
 ## Appendix B. Deliberately not done
