@@ -59,10 +59,12 @@ stages:
           build_timeout: 5400               # the build itself
           poll_interval: 5
           fail_on: [FAILURE, ABORTED, NOT_BUILT]   # an UNSTABLE build may pass
+          collect_artifacts: true                 # download the build's archived files too
         register: jk
         artifacts:
           - {name: console, path: "jenkins/*.log"}
           - {name: status,  path: "jenkins/*.json"}
+          - {name: build,   path: "jenkins/artifacts/**/*"}
 
   - name: report
     display: Report

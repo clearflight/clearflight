@@ -3,7 +3,9 @@
 """clearflight_jenkins_executor (custom module): run a Jenkins job and keep the evidence.
 
 Trigger a Jenkins job, wait for it to leave the queue and finish, and leave the console
-log plus a status report in the workspace — the step's `artifacts:` then collects them:
+log plus a status report in the workspace — the step's `artifacts:` then collects them.
+With `collect_artifacts: true`, the build's archived Jenkins artifacts (the files on the
+build page) are downloaded into `artifact_dir/<build_number>/...` as well:
 
     - name: jenkins
       module: clearflight_jenkins_executor
@@ -18,6 +20,7 @@ log plus a status report in the workspace — the step's `artifacts:` then colle
       artifacts:
         - {name: console, path: "jenkins/*.log"}
         - {name: status,  path: "jenkins/*.json"}
+        - {name: build,   path: "jenkins/artifacts/**/*"}
 
     - name: show
       module: debug
@@ -53,6 +56,7 @@ Design notes (stdlib only, identical on both backends):
 from __future__ import annotations
 
 import base64
+import fnmatch
 import http.cookiejar
 import json
 import tempfile
@@ -154,6 +158,26 @@ options:
     description: Cap on the console copy written to the workspace (the tail is kept); 0 disables it
     type: int
     default: 10000000
+  collect_artifacts:
+    description: Download the build's archived Jenkins artifacts (the files listed on the build
+      page) into C(artifact_dir)/<build_number>/... in the workspace; the step's C(artifacts:)
+      can then collect them like any other workspace file
+    type: bool
+    default: false
+  artifact_dir:
+    description: Directory (relative to the workspace) for downloaded Jenkins artifacts
+    type: str
+    default: jenkins/artifacts
+  artifact_include:
+    description: Only download Jenkins artifacts whose relativePath matches one of these globs
+      (a list or comma/newline separated string); empty means all. A pattern without a slash
+      also matches the file name only
+    type: raw
+    default: ""
+  artifact_max_bytes:
+    description: Refuse an individual artifact larger than this many bytes; 0 disables the cap
+    type: int
+    default: 100000000
   verify_ssl:
     description: Verify the TLS certificate (false for a self-signed internal Jenkins)
     type: bool
@@ -649,6 +673,64 @@ class Jenkins:
         # A big log on a slow link needs more than the 30s a JSON call gets.
         return self.get_text(f"{job_path}/{int(number)}/consoleText", timeout=120)
 
+    def build_artifacts(self, job_path: str, number: int) -> List[Dict[str, Any]]:
+        """Archived artifacts of a build: [{fileName, relativePath, size?}] as Jenkins lists them."""
+        tree = urllib.parse.quote("artifacts[fileName,relativePath,size]", safe="")
+        data = self.get_json(f"{job_path}/{int(number)}/api/json?tree={tree}")
+        out: List[Dict[str, Any]] = []
+        for item in data.get("artifacts") or []:
+            if isinstance(item, dict) and str(item.get("relativePath") or "").strip():
+                out.append(item)
+        return out
+
+    def download_artifact(self, job_path: str, number: int, relative_path: str,
+                          dest, max_bytes: int = 0) -> int:
+        """Stream one archived artifact to `dest`; returns the byte count written.
+
+        Written atomically through a temp file in the same directory, like the console copy:
+        a crash or a capped download must not leave a truncated file under the real name.
+        """
+        quoted = urllib.parse.quote(str(relative_path), safe="/")
+        path = f"{job_path}/{int(number)}/artifact/{quoted}"
+        tmp_name = ""
+        fd = None
+        total = 0
+        try:
+            with self._open("GET", path, timeout=120) as resp:
+                fd, tmp_name = tempfile.mkstemp(prefix=".artifact-", dir=str(dest.parent))
+                with os.fdopen(fd, "wb") as fh:
+                    fd = None
+                    while True:
+                        chunk = resp.read(64 * 1024)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if max_bytes and total > max_bytes:
+                            raise JenkinsError(
+                                f"artifact {relative_path!r} is larger than "
+                                f"artifact_max_bytes ({max_bytes})")
+                        fh.write(chunk)
+                os.chmod(tmp_name, 0o644)
+                os.replace(tmp_name, str(dest))
+                tmp_name = ""
+                return total
+        except urllib.error.HTTPError as exc:
+            raise JenkinsError(explain_http(exc, job_path)) from None
+        except urllib.error.URLError as exc:
+            raise JenkinsError(
+                f"Cannot reach Jenkins at {self.base}: {exc.reason}") from None
+        finally:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            if tmp_name:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+
     def stop(self, job_path: str, number: int) -> None:
         headers = self.crumb_headers()
         with self._open("POST", f"{job_path}/{int(number)}/stop", data=b"",
@@ -824,6 +906,92 @@ def _write_text_atomic(path: Path, text: str) -> None:
                 pass
 
 
+def artifact_include_patterns(raw: Any) -> List[str]:
+    """Normalise `artifact_include` (list, comma/newline string, or empty) into globs."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        parts = re.split(r"[,\n]", raw)
+    elif isinstance(raw, (list, tuple)):
+        parts = [str(x) for x in raw]
+    else:
+        parts = [str(raw)]
+    return [p.strip() for p in parts if p.strip()]
+
+
+def artifact_selected(rel_path: str, patterns: List[str]) -> bool:
+    """True when Jenkins' relativePath matches one of the include globs (empty = all)."""
+    if not patterns:
+        return True
+    base = rel_path.rsplit("/", 1)[-1]
+    for pattern in patterns:
+        if fnmatch.fnmatchcase(rel_path, pattern):
+            return True
+        if "/" not in pattern and fnmatch.fnmatchcase(base, pattern):
+            return True
+    return False
+
+
+def artifact_rel_path(value: str) -> str:
+    """Validate a Jenkins artifact relativePath before using it as a local path segment.
+
+    Jenkins normally returns clean paths, but this value decides where files are written in
+    the workspace: reject absolute paths, `.`/`..`, NUL and backslash separators instead of
+    trusting the remote.
+    """
+    raw = str(value or "")
+    if "\x00" in raw or raw.startswith(("/", "\\")):
+        raise JenkinsError(f"unsafe artifact path from Jenkins: {value!r}")
+    parts = [p for p in raw.replace("\\", "/").split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise JenkinsError(f"unsafe artifact path from Jenkins: {value!r}")
+    return "/".join(parts)
+
+
+def collect_job_artifacts(jk: Jenkins, job_path: str, number: int, workspace: Path,
+                          rel_dir: str, patterns: List[str],
+                          max_bytes: int) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Download the build's archived artifacts into `<workspace>/<rel_dir>/<number>/...`.
+
+    Returns (collected, errors). A single failed download is recorded in errors and does not
+    hide the rest: the build result and console are evidence too.
+    """
+    root = _target_dir(workspace, rel_dir)
+    root_resolved = root.resolve()
+    build_root = root / str(int(number))
+    build_root.mkdir(parents=True, exist_ok=True)
+    collected: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    for item in jk.build_artifacts(job_path, number):
+        rel = str(item.get("relativePath") or "")
+        if not artifact_selected(rel, patterns):
+            continue
+        try:
+            safe = artifact_rel_path(rel)
+            dest = build_root / safe
+            resolved = dest.resolve()
+            if resolved != root_resolved and root_resolved not in resolved.parents:
+                raise JenkinsError(f"artifact path escapes {rel_dir!r}: {rel!r}")
+            declared = item.get("size")
+            if max_bytes and declared:
+                try:
+                    if int(declared) > max_bytes:
+                        raise JenkinsError(
+                            f"artifact {rel!r} is larger than artifact_max_bytes ({max_bytes})")
+                except (TypeError, ValueError):
+                    pass
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            size = jk.download_artifact(job_path, number, rel, dest, max_bytes=max_bytes)
+            collected.append({
+                "relative_path": rel,
+                "path": resolved.relative_to(workspace).as_posix(),
+                "size": size,
+            })
+        except Exception as exc:  # noqa: BLE001 - one bad artifact must not drop the evidence
+            errors.append(f"{rel}: {exc}")
+    return collected, errors
+
+
 def write_outputs(workspace: Path, rel_dir: str, stem: str, console: str,
                   report: Dict[str, Any]) -> Tuple[str, str]:
     """Write `<stem>.log` (when there is a console) and `<stem>.json`; return relative paths."""
@@ -868,6 +1036,10 @@ def main() -> None:
             "log_dir": {"type": "str", "default": "jenkins"},
             "tail_lines": {"type": "int", "default": 40},
             "log_max_bytes": {"type": "int", "default": 10000000},
+            "collect_artifacts": {"type": "bool", "default": False},
+            "artifact_dir": {"type": "str", "default": "jenkins/artifacts"},
+            "artifact_include": {"type": "raw", "default": ""},
+            "artifact_max_bytes": {"type": "int", "default": 100000000},
             "verify_ssl": {"type": "bool", "default": True},
         },
         supports_check_mode=True,
@@ -887,6 +1059,11 @@ def main() -> None:
     log_dir = str(p.get("log_dir") or "jenkins")
     tail = int(p.get("tail_lines") if p.get("tail_lines") is not None else 40)
     log_max_bytes = int(p.get("log_max_bytes") if p.get("log_max_bytes") is not None else 10000000)
+    collect_artifacts = bool(p.get("collect_artifacts", False))
+    artifact_dir = str(p.get("artifact_dir") or "jenkins/artifacts")
+    artifact_patterns = artifact_include_patterns(p.get("artifact_include"))
+    artifact_max_bytes = int(p.get("artifact_max_bytes")
+                             if p.get("artifact_max_bytes") is not None else 100000000)
 
     state: Dict[str, Any] = {
         "queue_id": int(p.get("queue_id") or 0),
@@ -916,7 +1093,7 @@ def main() -> None:
             changed=False, msg=f"[check] would trigger {job} with {len(params)} parameter(s)",
             phase="planned", job=job, queue_id=0, build_number=0, result="", passed=False,
             duration_ms=0, build_url="", queue_url="", parameters=state["parameters"],
-            console_log="", report="", log_tail="")
+            console_log="", report="", log_tail="", artifacts=[], artifact_errors=[])
         return
 
     secrets = secret_values(params, api_token)
@@ -944,6 +1121,18 @@ def main() -> None:
             line = last_meaningful_line(tail_lines(console, 40))
             if line and "last log line" not in message:
                 message += f" — last log line: {line}"
+        artifact_rows: List[Dict[str, Any]] = []
+        artifact_errors: List[str] = []
+        if collect_artifacts and number:
+            try:
+                artifact_rows, artifact_errors = collect_job_artifacts(
+                    jk, job_path, number, workspace, artifact_dir,
+                    artifact_patterns, artifact_max_bytes)
+            except Exception as exc:  # noqa: BLE001 - the build result stands on its own
+                artifact_errors = [f"{type(exc).__name__}: {exc}"]
+            if artifact_errors:
+                message += (f" ({len(artifact_errors)} Jenkins artifact(s) not collected: "
+                            f"{artifact_errors[0]})")
         state["info"] = info
         report = {
             "jenkins_url": jk.base,
@@ -964,6 +1153,8 @@ def main() -> None:
             "log_tail": tail_lines(console, tail),
             "log_bytes": len(console.encode("utf-8")),
             "log_truncated": truncated,
+            "artifacts": artifact_rows,
+            "artifact_errors": artifact_errors,
             "message": message,
             "collected_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         }
@@ -979,6 +1170,8 @@ def main() -> None:
             build_url=report["build_url"], queue_url=state["queue_url"],
             parameters=state["parameters"], console_log=log_rel, report=report_rel,
             log_tail=report["log_tail"],
+            artifacts=[row["path"] for row in artifact_rows],
+            artifact_errors=artifact_errors,
         )
         if failed:
             module.fail_json(msg=message, changed=state["triggered"], **payload)

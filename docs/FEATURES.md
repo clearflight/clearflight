@@ -277,6 +277,7 @@
 | 7.11 | A notification failure never changes the run's verdict | ✅ | Same |
 | 7.12 | Example seeding (into the current application's directory): workflows as files, components as rows, and the evidence templates whose pipeline is actually present | ✅ | `clearflight/services/seed.py` |
 | 7.13 | Workflows from a git repository (pinned rev + manual sync) | ✅ | `clearflight/services/workflow_sync.py` |
+| 7.14 | `clearflight_jenkins_executor` can download a build's archived Jenkins artifacts into `artifact_dir/<build_number>/...` (`collect_artifacts`, `artifact_include`, `artifact_max_bytes`) so the step's `artifacts:` collects them together with the console and report; paths are sanitised, downloads atomic, per-artifact failures reported in `artifact_errors` | ✅ | `modules/clearflight_jenkins_executor.py`, `tests/test_clearflight_jenkins_executor.py`, `examples/ci.jenkins.yml`, `skills/clearflight-workflow/SKILL.md` |
 
 ---
 

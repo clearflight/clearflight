@@ -60,6 +60,8 @@ def _reset() -> None:
         "queue_500": 0,
         "queue_404": False,
         "builds": [{"number": 42, "queueId": 7}],
+        "artifacts": [],
+        "artifact_files": {},
     })
 
 
@@ -129,6 +131,21 @@ class Handler(BaseHTTPRequestHandler):
             if S["console_status"] != 200:
                 return self._text("gone", status=S["console_status"])
             return self._text(S["console"])
+        if path.endswith("/api/json") and "artifacts" in urllib.parse.urlsplit(self.path).query:
+            return self._json({"artifacts": S["artifacts"]})
+        if "/artifact/" in path:
+            rel = urllib.parse.unquote(path.split("/artifact/", 1)[1])
+            data = S["artifact_files"].get(rel)
+            if data is None:
+                return self._json({"message": "no such artifact"}, status=404)
+            if not isinstance(data, bytes):
+                data = str(data).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if "/job/" in path and path.endswith("/api/json"):
             if S["stop_called"]:
                 return self._json({"building": False, "result": S["stop_result"],
@@ -235,6 +252,22 @@ class TestPure(unittest.TestCase):
         self.assertEqual(JK.queue_id_from_location(""), 0)
         self.assertEqual(JK.queue_id_from_location("/queue/item/notanumber/"), 0)
 
+    def test_artifact_paths_reject_traversal(self):
+        self.assertEqual(JK.artifact_rel_path("target/app.jar"), "target/app.jar")
+        for bad in ("../secret", "/etc/passwd", "a/../../b", "", "a\\..\\b", "a\x00b"):
+            with self.assertRaises(JK.JenkinsError, msg=bad):
+                JK.artifact_rel_path(bad)
+
+    def test_artifact_include_patterns(self):
+        self.assertEqual(JK.artifact_include_patterns("*.jar, reports/**"),
+                         ["*.jar", "reports/**"])
+        self.assertEqual(JK.artifact_include_patterns(["*.jar", ""]), ["*.jar"])
+        self.assertEqual(JK.artifact_include_patterns(""), [])
+        self.assertTrue(JK.artifact_selected("target/app.jar", []))
+        self.assertTrue(JK.artifact_selected("target/app.jar", ["*.jar"]))
+        self.assertTrue(JK.artifact_selected("target/app.jar", ["target/*"]))
+        self.assertFalse(JK.artifact_selected("target/app.jar", ["*.xml"]))
+
 
 class TestEndToEnd(unittest.TestCase):
     @classmethod
@@ -307,6 +340,63 @@ class TestEndToEnd(unittest.TestCase):
         self.assertEqual(report["result"], "SUCCESS")
         self.assertEqual(report["parameters"]["DEPLOY_TOKEN"], "********")
         self.assertIn("console_log", report)
+
+    def test_collect_artifacts_downloads_archived_files(self):
+        S["artifacts"] = [
+            {"relativePath": "target/app.jar", "fileName": "app.jar", "size": 5},
+            {"relativePath": "reports/test.xml", "fileName": "test.xml", "size": 4},
+        ]
+        S["artifact_files"] = {"target/app.jar": b"JARBY", "reports/test.xml": b"<xml"}
+        res = self._run(collect_artifacts=True)
+        self.assertFalse(res.failed, res.msg)
+        self.assertEqual(res.data["artifacts"], [
+            "jenkins/artifacts/42/target/app.jar",
+            "jenkins/artifacts/42/reports/test.xml",
+        ])
+        self.assertEqual((self.ws / "jenkins/artifacts/42/target/app.jar").read_bytes(),
+                         b"JARBY")
+        self.assertEqual((self.ws / "jenkins/artifacts/42/reports/test.xml").read_bytes(),
+                         b"<xml")
+        report = self._report()
+        self.assertEqual([a["relative_path"] for a in report["artifacts"]],
+                         ["target/app.jar", "reports/test.xml"])
+        self.assertEqual(report["artifact_errors"], [])
+
+    def test_collect_artifacts_is_off_by_default(self):
+        S["artifacts"] = [{"relativePath": "target/app.jar", "fileName": "app.jar", "size": 5}]
+        S["artifact_files"] = {"target/app.jar": b"JARBY"}
+        res = self._run()
+        self.assertFalse(res.failed, res.msg)
+        self.assertEqual(res.data["artifacts"], [])
+        self.assertFalse((self.ws / "jenkins/artifacts").exists())
+        self.assertFalse(any("/artifact/" in r["path"] for r in S["requests"]))
+
+    def test_collect_artifacts_honours_include_and_size_cap(self):
+        S["artifacts"] = [
+            {"relativePath": "target/app.jar", "fileName": "app.jar", "size": 5},
+            {"relativePath": "reports/test.xml", "fileName": "test.xml", "size": 4},
+        ]
+        S["artifact_files"] = {"target/app.jar": b"JARBY", "reports/test.xml": b"<xml"}
+        res = self._run(collect_artifacts=True, artifact_include="*.jar")
+        self.assertFalse(res.failed, res.msg)
+        self.assertEqual(res.data["artifacts"], ["jenkins/artifacts/42/target/app.jar"])
+        self.assertFalse((self.ws / "jenkins/artifacts/42/reports/test.xml").exists())
+
+        S["requests"].clear()
+        res2 = self._run(collect_artifacts=True, artifact_max_bytes=3)
+        self.assertFalse(res2.failed, res2.msg)
+        self.assertEqual(res2.data["artifacts"], [])
+        self.assertEqual(len(res2.data["artifact_errors"]), 2)
+        self.assertIn("artifact_max_bytes", res2.msg)
+
+    def test_unsafe_artifact_path_is_refused_without_failing_the_build(self):
+        S["artifacts"] = [{"relativePath": "../escape.txt", "fileName": "escape.txt"}]
+        S["artifact_files"] = {"../escape.txt": b"nope"}
+        res = self._run(collect_artifacts=True)
+        self.assertFalse(res.failed, res.msg)
+        self.assertEqual(res.data["artifacts"], [])
+        self.assertTrue(res.data["artifact_errors"])
+        self.assertFalse((self.ws.parent / "escape.txt").exists())
 
     def test_failure_result_fails_the_step_but_keeps_the_log(self):
         S["build"] = [{"building": False, "result": "FAILURE", "duration": 2000,
@@ -496,6 +586,39 @@ stages:
         view = repos().contexts.artifact_view(run["id"])["ci"]
         self.assertEqual(len(view["console"]), 1, view)
         self.assertEqual(len(view["status"]), 1, view)
+
+    def test_archived_job_artifacts_can_be_collected_by_the_step(self):
+        from clearflight.schema import load_workflow_file
+        S["artifacts"] = [{"relativePath": "target/app.jar", "fileName": "app.jar", "size": 5}]
+        S["artifact_files"] = {"target/app.jar": b"JARBY"}
+        text = f"""
+name: jenkins-job-artifacts
+stages:
+  - name: ci
+    steps:
+      - name: remote
+        module: clearflight_jenkins_executor
+        args:
+          url: "{self.base}"
+          job: {JOB}
+          poll_interval: 1
+          collect_artifacts: true
+        artifacts:
+          - {{name: build, path: "jenkins/artifacts/42/target/*.jar"}}
+      - name: downstream
+        needs: [remote]
+        module: assert
+        args:
+          that: "artifacts.ci.build | length == 1"
+          fail_msg: "{{{{ artifacts.ci }}}}"
+"""
+        wf = load_workflow_file(write_workflow(text, name="jenkins-job-arts"))
+        run = self.engine.run_sync(wf)
+        self.rids.append(run["id"])
+        self.assertEqual(run["status"], "success", run.get("message"))
+        rows = repos().artifacts.list_by_run(run["id"])
+        self.assertEqual({r["label"] for r in rows}, {"build"})
+        self.assertTrue(rows[0]["name"].endswith("target/app.jar"), rows)
 
 
 if __name__ == "__main__":

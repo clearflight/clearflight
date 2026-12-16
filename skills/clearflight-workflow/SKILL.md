@@ -199,6 +199,8 @@ What comes back:
 | `jk.build_number`, `jk.queue_id`, `jk.build_url`, `jk.duration_ms` | to point a human at the build |
 | `jk.console_log`, `jk.report` | workspace-relative paths of the two files |
 | `jk.log_tail` | last 40 lines, already masked |
+| `jk.artifacts` | workspace-relative paths of Jenkins **job artifacts** downloaded with `collect_artifacts: true` (empty otherwise) |
+| `jk.artifact_errors` | one line per archived artifact that could not be downloaded (the build result still stands) |
 
 Whether the *step* fails is a separate decision from what the build did: `fail_on` makes it.
 The default is `[FAILURE, UNSTABLE, ABORTED, NOT_BUILT]`, so a flaky test that turns a build
@@ -226,6 +228,33 @@ build number through the job's own `builds[queueId]` index instead of guessing `
          api_token: "{{ cred.jenkins.password }}", job: e2e/full-suite,
          queue_id: "{{ fired.queue_id }}", queue_timeout: 600, build_timeout: 6600}
 ```
+
+**Archived Jenkins artifacts.** By default only the console and status report are kept. Add
+`collect_artifacts: true` to download the build's archived artifacts (the files on the Jenkins
+build page) into `jenkins/artifacts/<build_number>/<relativePath>` and expose them to the step's
+`artifacts:`, so ClearFlight stores them like any other artifact:
+
+```yaml
+- name: jenkins
+  module: clearflight_jenkins_executor
+  args:
+    url: "{{ jenkins_url }}"
+    user: "{{ cred.jenkins.user }}"
+    api_token: "{{ cred.jenkins.password }}"
+    job: platform/payments/service
+    collect_artifacts: true
+    artifact_include: ["target/*.jar", "reports/**"]   # optional globs on relativePath
+    artifact_max_bytes: 100000000                      # per-file cap, 0 disables
+  artifacts:
+    - {name: console, path: "jenkins/*.log"}
+    - {name: status,  path: "jenkins/*.json"}
+    - {name: build,   path: "jenkins/artifacts/**/*"}
+```
+
+`artifact_dir` changes the destination directory. Download paths are validated (no `..`,
+absolute paths or escapes), written atomically, and a failed/oversized download is recorded in
+`jk.artifact_errors` / the report instead of hiding the build result. The downloaded files are
+subject to the normal artifact secret scan when collected.
 
 **Re-collect a build that already ran.** `build_number: 1042` reads an existing build's result
 and console into the same artifacts and returns them; nothing is triggered, `changed` is false.
