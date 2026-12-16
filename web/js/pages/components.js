@@ -1402,7 +1402,10 @@ export async function openRelease(comp) {
   const form = {
     pipeId: idOf(defaultPipe),
     env: envOf(defaultPipe),
-    version: comp.next_version || comp.default_version || '0.1.0',
+    // No computed guess here: the version comes from the component's build file on the selected
+    // branch (read below). Until it arrives the box stays empty instead of showing a
+    // "last version +1 patch" value that may not match the repository at all.
+    version: '',
     backend: '',
   };
   let versionTouched = false;
@@ -1503,13 +1506,6 @@ export async function openRelease(comp) {
     pipeInfo.textContent = pipe
       ? `workflow：${pipe.name || pipe.path || '—'}${preset}`
       : '';
-    if (!versionTouched) {
-      try {
-        const hint = await api.nextVersion(comp.name, envOf(pipe));
-        form.version = hint.next || form.version;
-        versionInput.value = form.version;
-      } catch { /* keep the current value when the suggestion is unavailable */ }
-    }
     // Rebuild the parameter form per pipeline: fields = the workflow's vars, initial values = the pipeline's params
     const wf = await wfOf(pipe?.name);
     paramsForm = ParamsForm({
@@ -1578,8 +1574,8 @@ export async function openRelease(comp) {
 
   const pickBranchVersion = async (branch, { auto = false } = {}) => {
     if (!comp.build_file) {
-      // Say it instead of leaving the strip blank: with a version already suggested by
-      // next-version, a blank strip looks like "read it and it matched nothing".
+      // Say it instead of leaving the strip blank: the version box does not prefill itself,
+      // so a silent strip looks like "read it and it matched nothing".
       buildVersionHost.textContent = fileVersionMessage({ error: 'no_file' });
       return;
     }
@@ -1726,8 +1722,7 @@ export async function openRelease(comp) {
     body: h('div.stack',
       h('div.row',
         h('span.chip', comp.name),
-        h('span.chip', t('Current {p0}', { p0: comp.last_version || '—' })),
-        h('span.chip', t('Suggested {p0}', { p0: comp.next_version || '—' }))),
+        h('span.chip', t('Current {p0}', { p0: comp.last_version || '—' }))),
       refsHost,
       h('div.field',
         h('div.row.row--between',
@@ -1757,7 +1752,7 @@ export async function openRelease(comp) {
       policyHost,
       h('label.field',
         h('span.field__label', t('Version'),
-          FieldHint(t('Click a tag above to fill it in, or type your own; defaults to "last version +1 patch"'))),
+          FieldHint(t('Read from the build file on the selected branch; click a tag above or type your own to override'))),
         versionInput,
         versionErr),
       h('div.field', paramsHost),

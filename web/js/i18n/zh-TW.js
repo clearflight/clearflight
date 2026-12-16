@@ -321,7 +321,7 @@ export default {
   'Click "Add member" to bring in a registered colleague and pick administrator or developer.': '點「添加成員」把已註冊的同事拉進來，並指定他是管理員還是開發者。',
   'Click "Details" on a row for stage progress, live logs, artifacts and variables;': '點發佈證據行的「詳情」進運行詳情，看 stage 進度、實時日誌、產物與變量；',
   'Click a card → fill version and parameters → start a release, which equals one evidence sheet plus one pipeline run.': '點卡片 → 填版本號與參數 → 發起一次發佈，等於「一份發佈證據 + 一次流水線運行」。',
-  'Click a tag above to fill it in, or type your own; defaults to "last version +1 patch"': '點上方 tag 可直接填入，也可以手寫；默認帶出"上次版本 +1 patch"',
+  'Read from the build file on the selected branch; click a tag above or type your own to override': '會從所選分支的建置檔案中讀取；也可以點上方 tag 或手動填寫覆蓋',
   'Client created': '已創建客戶端',
   'client_id + client_secret for CI / scripts': '給 CI / 腳本用的 client_id + client_secret',
   'client_secret is shown only once. After closing you cannot view it again — if lost, rotate it.': 'client_secret 只顯示這一次。關閉後無法再查看，丟了只能輪換。',

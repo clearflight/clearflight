@@ -321,7 +321,7 @@ export default {
   'Click "Add member" to bring in a registered colleague and pick administrator or developer.': '点「添加成员」把已注册的同事拉进来，并指定他是管理员还是开发者。',
   'Click "Details" on a row for stage progress, live logs, artifacts and variables;': '点发布证据行的「详情」进运行详情，看 stage 进度、实时日志、产物与变量；',
   'Click a card → fill version and parameters → start a release, which equals one evidence sheet plus one pipeline run.': '点卡片 → 填版本号与参数 → 发起一次发布，等于「一份发布证据 + 一次流水线运行」。',
-  'Click a tag above to fill it in, or type your own; defaults to "last version +1 patch"': '点上方 tag 可直接填入，也可以手写；默认带出"上次版本 +1 patch"',
+  'Read from the build file on the selected branch; click a tag above or type your own to override': '会从所选分支的构建文件中读取；也可以点上方 tag 或手动填写覆盖',
   'Client created': '已创建客户端',
   'client_id + client_secret for CI / scripts': '给 CI / 脚本用的 client_id + client_secret',
   'client_secret is shown only once. After closing you cannot view it again — if lost, rotate it.': 'client_secret 只显示这一次。关闭后无法再查看，丢了只能轮换。',
