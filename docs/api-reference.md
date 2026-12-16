@@ -224,8 +224,11 @@ cross-system tracing).
   (`ANSIBLE_CALLBACK_PLUGINS`, `ANSIBLE_LOAD_CALLBACK_PLUGINS`, `ANSIBLE_STDOUT_CALLBACK`,
   `AWX_ISOLATED_DATA_DIR`): they wire up the callback that produces the step result, and dropping
   them leaves the step with no `runner_on_*` event, so it gets re-executed on the local backend
-  while the run still reports success. Every other `ANSIBLE_*` / `AWX_*` key — cache paths,
-  host-key checking, `ANSIBLE_VAULT_PASSWORD_FILE` — is executor configuration a step never sees.
+  while the run still reports success. Every other `ANSIBLE_*` / `AWX_*` key from the runner's
+  config — cache paths, host-key checking, `ANSIBLE_VAULT_PASSWORD_FILE` — is executor
+  configuration a step never sees. The one deliberate addition is `ANSIBLE_NO_TARGET_SYSLOG=True`,
+  injected by the ansible backend so `AnsibleModule` does not write `Invoked with ...` to the
+  host's journald/syslog; a step can override it in `env:` if a module needs target syslog output.
   The module search path follows the same rule: it is passed to ansible as `-M` in
   `<pdd>/env/cmdline`, not as `ANSIBLE_LIBRARY`, so a custom-module step can call the module
   without being able to read where the deployment lives.

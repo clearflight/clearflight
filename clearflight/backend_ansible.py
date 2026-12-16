@@ -30,16 +30,21 @@ from .core.logging import get_logger
 
 _log = get_logger("clearflight.backend_ansible")
 
-# Only the interpreter's buffering survives from the old "quiet" set (DEF-013). The
-# `ANSIBLE_*` warning / colour / host-key flags used to be injected here, which put ten
-# executor-only variables into every business step's environment. They are not needed:
-# `quiet=True` plus the `awx_display` callback already keep the output clean, and a workflow
-# that really needs e.g. `ANSIBLE_HOST_KEY_CHECKING=False` can set it in its own `env:` block
-# (that namespace is not reserved) or in its inventory. No `ANSIBLE_STDOUT_CALLBACK` here
-# either: `prepare()` points it at `awx_display`, and overriding it with `default` stops event
-# collection entirely while the run still reports success (DEF-012).
+# Only the interpreter's buffering and the target-syslog switch survive from the old "quiet"
+# set (DEF-013). The `ANSIBLE_*` warning / colour / host-key flags used to be injected here,
+# which put ten executor-only variables into every business step's environment. They are not
+# needed: `quiet=True` plus the `awx_display` callback already keep the output clean, and a
+# workflow that really needs e.g. `ANSIBLE_HOST_KEY_CHECKING=False` can set it in its own
+# `env:` block (that namespace is not reserved) or in its inventory. No `ANSIBLE_STDOUT_CALLBACK`
+# here either: `prepare()` points it at `awx_display`, and overriding it with `default` stops
+# event collection entirely while the run still reports success (DEF-012).
+# `ANSIBLE_NO_TARGET_SYSLOG` makes AnsibleModule skip `_log_invocation()` / `log()` -- without
+# it every module writes an `Invoked with <args...>` line to the host's journald/syslog,
+# which is not ClearFlight's run log and is not covered by its redaction. A step can override
+# it in `env:` when a module really needs its own syslog output.
 _QUIET_ENV = {
     "PYTHONUNBUFFERED": "1",
+    "ANSIBLE_NO_TARGET_SYSLOG": "True",
 }
 
 # These modules natively support a chdir argument: once injected, relative paths anchor to

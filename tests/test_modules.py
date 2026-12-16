@@ -305,6 +305,17 @@ class TestAnsibleLibrary(unittest.TestCase):
         self.assertNotIn("ANSIBLE_LIBRARY", env)
         self.assertNotIn(str(MODULE_DIR), " ".join(env.values()))
 
+    def test_envvars_disables_target_syslog_by_default(self):
+        # AnsibleModule logs `Invoked with ...` to journald/syslog unless ANSIBLE_NO_TARGET_SYSLOG
+        # is true; ClearFlight turns it off globally, and a step can still override it in env.
+        from clearflight.backend_ansible import _envvars
+
+        self.assertEqual(_envvars(ctx_for(str(SETTINGS.data_dir)))["ANSIBLE_NO_TARGET_SYSLOG"],
+                         "True")
+        ctx = ctx_for(str(SETTINGS.data_dir))
+        ctx.env = {"ANSIBLE_NO_TARGET_SYSLOG": "False"}
+        self.assertEqual(_envvars(ctx)["ANSIBLE_NO_TARGET_SYSLOG"], "False")
+
     def test_user_value_is_left_alone(self):
         ctx = ctx_for(str(SETTINGS.data_dir))
         ctx.env = {"ANSIBLE_LIBRARY": "/tmp/mine"}

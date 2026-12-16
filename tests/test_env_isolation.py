@@ -373,11 +373,13 @@ class TestStepEnvIsolation(unittest.TestCase):
         self.assertEqual(_child_env({}, allowed)["CLEARFLIGHT_CRED_REF_1"], "plaintext")
 
     @unittest.skipUnless(backend_ansible.available(), "ansible-runner is not installed")
-    def test_a_shell_step_sees_only_the_four_callback_keys(self):
-        """DEF-013 gate: exactly four executor variables, and no callback regression.
+    def test_a_shell_step_sees_only_the_four_callback_keys_and_syslog_switch(self):
+        """DEF-013 gate: the four executor callback keys plus the syslog switch, no regression.
 
         The retest's ENV01/ENV01b wanted the ten executor-only `ANSIBLE_*` keys gone while
-        the four callback-wiring keys stay. Assert both in one real step.
+        the four callback-wiring keys stay. Assert both in one real step. The one deliberate
+        addition is `ANSIBLE_NO_TARGET_SYSLOG=True`, which stops AnsibleModule logging
+        `Invoked with ...` to the host journal.
         """
         import tempfile
 
@@ -392,8 +394,9 @@ class TestStepEnvIsolation(unittest.TestCase):
         keys = {line.split("=", 1)[0] for line in (result.stdout or "").splitlines()
                 if "=" in line}
         executor = {k for k in keys if k.startswith(("ANSIBLE_", "AWX_"))}
-        self.assertEqual(executor, set(KEEP_KEYS),
-                         "executor variables outside the four callback keys reached the step")
+        self.assertEqual(executor, set(KEEP_KEYS) | {"ANSIBLE_NO_TARGET_SYSLOG"},
+                         "executor variables outside the callback keys and syslog switch reached the step")
+        self.assertIn("ANSIBLE_NO_TARGET_SYSLOG=True", result.stdout or "")
 
     def test_a_successful_run_without_a_task_event_is_an_error(self):
         """DEF-012: success + no `runner_on_*` means no result, and the engine would re-run it.
