@@ -1450,6 +1450,64 @@ export async function openRelease(comp) {
   /** Currently selected binding (located by id — two bindings may both have env default). */
   const currentPipe = () => pipes.find((p) => idOf(p) === form.pipeId) || pipes[0];
 
+  /* Workflow var defaults may be templates referencing component metadata, e.g.
+     `jenkins_url: "{{ component_meta.custom.jenkins_url }}"`. The server renders them at run
+     time, but the release dialog should show the resolved values instead of leaving the input
+     blank with the raw template as placeholder. Only simple `{{ path }}` / `{{ path | default('x') }}`
+     expressions are resolved here; anything else stays a runtime-only template. */
+  let currentVars = {};
+  const metaContext = () => {
+    const branch = form.branch || comp.branch || '';
+    return {
+      version: form.version,
+      component: comp.name,
+      env: form.env,
+      branch,
+      component_meta: { name: comp.name, branch, custom: comp.custom || {} },
+    };
+  };
+  const lookupMetaPath = (ctx, path) => path.split('.')
+    .reduce((o, k) => (o !== null && typeof o === 'object' ? o[k] : undefined), ctx);
+  const renderMetaTemplate = (tpl, ctx) => {
+    let unresolved = false;
+    const out = tpl.replace(/\{\{([\s\S]*?)\}\}/g, (_m, rawExpr) => {
+      let expr = rawExpr.trim();
+      let fallback;
+      const withDefault = expr.match(/^([\w.]+)\s*\|\s*default\(\s*(['"])([\s\S]*?)\2(?:\s*,\s*true\s*)?\)$/);
+      if (withDefault) {
+        expr = withDefault[1];
+        fallback = withDefault[3];
+      } else if (!/^[\w.]+$/.test(expr)) {
+        unresolved = true;
+        return '';
+      }
+      const val = lookupMetaPath(ctx, expr);
+      if (val === undefined || val === null) {
+        if (fallback !== undefined) return fallback;
+        return '';
+      }
+      return typeof val === 'object' ? JSON.stringify(val) : String(val);
+    });
+    return unresolved ? undefined : out;
+  };
+  const resolvedVarDefaults = (vars) => {
+    const ctx = metaContext();
+    const out = {};
+    for (const [k, v] of Object.entries(vars || {})) {
+      if (typeof v !== 'string' || !v.includes('{{')) continue;
+      const resolved = renderMetaTemplate(v, ctx);
+      if (resolved !== undefined && resolved !== '') out[k] = resolved;
+    }
+    return out;
+  };
+  const refreshMetaPrefills = () => {
+    if (!paramsForm) return;
+    const fixed = (currentPipe() || {}).params || {};
+    const next = resolvedVarDefaults(currentVars);
+    for (const k of Object.keys(fixed)) delete next[k];
+    paramsForm.__applyPrefills(next);
+  };
+
   // The "set as default" next to the dropdown: solid star and disabled when this one is already default
   const defaultBtn = h('button.btn.btn--sm.btn--ghost', {
     type: 'button',
@@ -1506,11 +1564,16 @@ export async function openRelease(comp) {
     pipeInfo.textContent = pipe
       ? `workflow：${pipe.name || pipe.path || '—'}${preset}`
       : '';
-    // Rebuild the parameter form per pipeline: fields = the workflow's vars, initial values = the pipeline's params
+    // Rebuild the parameter form per pipeline: fields = the workflow's vars, initial values =
+    // resolved component-metadata templates, then the pipeline's params on top.
     const wf = await wfOf(pipe?.name);
+    currentVars = (wf && wf.vars) || {};
+    const pipeParams = pipe?.params || {};
+    const prefilled = resolvedVarDefaults(currentVars);
+    for (const k of Object.keys(pipeParams)) delete prefilled[k];
     paramsForm = ParamsForm({
-      vars: (wf && wf.vars) || {},
-      value: pipe?.params || {},
+      vars: currentVars,
+      value: { ...prefilled, ...pipeParams },
       note: t('Leave blank to keep the workflow default. version / component / env are injected by the system and cannot be overridden'),
     });
     mount(paramsHost, paramsForm);
@@ -1550,6 +1613,7 @@ export async function openRelease(comp) {
     form.version = v;
     versionInput.value = v;
     versionTouched = true;   // do not let the "suggested version" overwrite it when switching pipelines
+    refreshMetaPrefills();
   };
 
   /* Build-file version: after the user picks a branch, read `build_file` on it and fill the
@@ -1625,11 +1689,12 @@ export async function openRelease(comp) {
     // Kept on the form so the release request can hand the chosen branch to the run as
     // component_meta.branch.
     if (branch) form.branch = branch;
+    refreshMetaPrefills();
     const branchCtl = branches.length > 0
       ? h('select.select.select--sm', {
         'aria-label': t('Branch'),
         title: t('Choose a branch, then read its build file version'),
-        onchange: (e) => { form.branch = e.target.value; pickBranchVersion(e.target.value); },
+        onchange: (e) => { form.branch = e.target.value; refreshMetaPrefills(); pickBranchVersion(e.target.value); },
       }, ...branches.map((b) => {
         const o = h('option', { value: b }, `⎇ ${b}`);
         if (b === branch) o.selected = true;

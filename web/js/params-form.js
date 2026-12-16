@@ -55,6 +55,10 @@ export function ParamsForm({ vars = {}, value = {}, errors = {}, onChange, note 
   let extra = [];      // historical parameters present in an existing binding but absent from this workflow's vars
   let errs = { ...errors };
   let json = JSON.stringify(value || {}, null, 2);
+  // Keys the user edited in this form: resolved prefills must never overwrite them.
+  const touched = new Set();
+  // key -> the live input/select/textarea, so prefills can update a field without re-rendering
+  let controls = {};
 
   const kinds = {};
   for (const [k, v] of Object.entries(vars || {})) kinds[k] = kindOf(v);
@@ -127,7 +131,7 @@ export function ParamsForm({ vars = {}, value = {}, errors = {}, onChange, note 
     let control;
     if (kind === 'bool') {
       control = h('select.select.select--sm', {
-        onchange: (e) => { raw[key] = e.target.value; errs[key] = ''; err.textContent = ''; emit(); },
+        onchange: (e) => { touched.add(key); raw[key] = e.target.value; errs[key] = ''; err.textContent = ''; emit(); },
       },
         option('', t('Default ({p0})', { p0: defaultText(def) || '—' }), raw[key]),
         option('true', 'true', raw[key]),
@@ -135,16 +139,17 @@ export function ParamsForm({ vars = {}, value = {}, errors = {}, onChange, note 
     } else if (kind === 'json') {
       control = h('textarea.textarea.textarea--sm', {
         placeholder: t('JSON, e.g. {"a":1}'),
-        oninput: (e) => { raw[key] = e.target.value; errs[key] = ''; err.textContent = ''; emit(); },
+        oninput: (e) => { touched.add(key); raw[key] = e.target.value; errs[key] = ''; err.textContent = ''; emit(); },
       }, raw[key] || '');
     } else {
       control = h('input.input', {
         type: kind === 'number' ? 'number' : 'text',
         value: raw[key] || '',
         placeholder: def === undefined ? '' : t('Default: {p0}', { p0: defaultText(def) }),
-        oninput: (e) => { raw[key] = e.target.value; errs[key] = ''; err.textContent = ''; emit(); },
+        oninput: (e) => { touched.add(key); raw[key] = e.target.value; errs[key] = ''; err.textContent = ''; emit(); },
       });
     }
+    controls[key] = control;
 
     // Historical parameter: the workflow no longer declares this variable (YAML changed / pipeline
     // switched) but an existing binding still holds a value. Keep it editable — send it back on
@@ -232,12 +237,32 @@ export function ParamsForm({ vars = {}, value = {}, errors = {}, onChange, note 
 
   function render() {
     clear(root);
+    controls = {};
     root.appendChild(mode === 'form' ? formMode() : jsonMode());
   }
 
   render();
 
   root.__getValue = () => collect();
+  // Update fields whose workflow default is a template (e.g. {{ component_meta.custom.x }})
+  // once the values they reference are known (branch chosen, version read). Only untouched
+  // fields change; anything the user edited stays exactly as typed.
+  root.__applyPrefills = (values) => {
+    if (mode !== 'form') return;
+    for (const [k, v] of Object.entries(values || {})) {
+      if (!varKeys.includes(k) || touched.has(k)) continue;
+      const kind = kinds[k] || 'text';
+      const next = toRaw(kind, v);
+      if (raw[k] === next) continue;
+      raw[k] = next;
+      const ctl = controls[k];
+      if (ctl) {
+        if (ctl.tagName === 'SELECT') ctl.value = next;
+        else if (ctl.tagName === 'TEXTAREA') ctl.value = next;
+        else ctl.value = next;
+      }
+    }
+  };
   root.__setErrors = (next) => {
     errs = { ...(next || {}) };
     // In form mode, unknown fields (e.g. parameters submitted in JSON mode) must render too: add rows for them
