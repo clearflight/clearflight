@@ -434,6 +434,45 @@ class TestReleaseService(unittest.TestCase):
         self.assertEqual(rel["params"]["version"], "3.2.1")
         self.assertEqual(rel["params"]["extra"], "x")
 
+    def test_component_meta_exposes_template_values_and_branch(self):
+        """Component template values and the chosen branch travel as one namespaced param.
+
+        Workflows opt in by referencing `component_meta.custom.<key>`; nothing is prefilled
+        into the workflow's own vars.
+        """
+        import uuid
+        from clearflight import templating
+        from clearflight.services.component_templates import ComponentTemplateService
+        from clearflight.services.components import ComponentService
+
+        suffix = uuid.uuid4().hex[:6]
+        tpl = ComponentTemplateService(repos=repos()).create(
+            f"rel-meta-{suffix}",
+            fields=[{"key": "jdk", "label": "JDK", "type": "text"}])
+        name = f"rel-meta-{suffix}"
+        comp = ComponentService(repos=repos()).create(
+            name, template=tpl["name"], custom={"jdk": "jdk21"},
+            pipelines=[{"name": "rel-echo", "env": "staging"}])
+        self.assertEqual(comp["custom"], {"jdk": "jdk21"})
+
+        rel = self.svc.create(component=name, version="1.0.0", env="staging",
+                              branch="release/2026")
+        self.assertEqual(rel["params"]["component_meta"], {
+            "name": name, "branch": "release/2026", "custom": {"jdk": "jdk21"}})
+        self.assertEqual(templating.render_value(
+            "{{ component_meta.custom.jdk }}", rel["params"]), "jdk21")
+        self.assertEqual(templating.render_value(
+            "{{ component_meta.custom.nope | default('fallback') }}", rel["params"]),
+            "fallback")
+
+        # Component metadata wins over caller-supplied params, like the ledger fields do.
+        again = self.svc.create(
+            component=name, version="1.0.1", env="staging",
+            params={"component_meta": {"name": "spoof", "custom": {"jdk": "jdk8"}}})
+        self.assertEqual(again["params"]["component_meta"]["name"], name)
+        self.assertEqual(again["params"]["component_meta"]["custom"], {"jdk": "jdk21"})
+        self.assertEqual(again["params"]["component_meta"]["branch"], "")
+
     def test_cancel_running_release(self):
         rel = self.svc.create(component="rel-slow-comp", version="0.1.0", env="dev")
         wait_until(lambda: repos().runs.get(rel["run_id"])["status"] == "running",

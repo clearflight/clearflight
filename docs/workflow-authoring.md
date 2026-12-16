@@ -137,6 +137,25 @@ then `PATH`, and reports the absolute path each name would resolve to.
 | `application_id` | Owning application ID |
 | `user` / `user_id` / `user_source` | Initiator: display name / user ID / source (`session` `token` `anonymous` `client` `cli` `schedule`). Empty string when unavailable; the key always exists, handled the same way as `component` |
 
+### Component metadata on a release
+
+A release also receives `component_meta`, and a workflow can opt in by reading it:
+
+```yaml
+args:
+  jdk: "{{ component_meta.custom.jdk | default('17') }}"
+  on_branch: "{{ component_meta.branch }}"
+```
+
+| Key | Meaning |
+|---|---|
+| `component_meta.name` | Component name (same as `component`) |
+| `component_meta.branch` | Branch chosen in the release dialog, else the component's saved branch |
+| `component_meta.custom` | The component's component-template values, by field key |
+
+Direct runs and schedules have no component, so the key is absent there — use `| default(...)`.
+The keys cannot be overridden by release params.
+
 Built-in values live under `ctx.env` and can also be written as `{{ run_id }}`. They are written
 **last**, so `vars` and run parameters cannot override them. When `component` is empty,
 `{{ component | default('dev', true) }}` is safer — templates are lenient about undefined variables,

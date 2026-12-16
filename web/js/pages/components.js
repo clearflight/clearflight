@@ -1406,6 +1406,7 @@ export async function openRelease(comp) {
     // branch (read below). Until it arrives the box stays empty instead of showing a
     // "last version +1 patch" value that may not match the repository at all.
     version: '',
+    branch: '',
   };
   let versionTouched = false;
 
@@ -1621,11 +1622,14 @@ export async function openRelease(comp) {
     // would visually show its first option while r.branch stayed empty, and the auto-read was
     // skipped because it required r.branch. Treat that first option as the selected branch.
     const branch = r.branch || branches[0] || '';
+    // Kept on the form so the release request can hand the chosen branch to the run as
+    // component_meta.branch.
+    if (branch) form.branch = branch;
     const branchCtl = branches.length > 0
       ? h('select.select.select--sm', {
         'aria-label': t('Branch'),
         title: t('Choose a branch, then read its build file version'),
-        onchange: (e) => pickBranchVersion(e.target.value),
+        onchange: (e) => { form.branch = e.target.value; pickBranchVersion(e.target.value); },
       }, ...branches.map((b) => {
         const o = h('option', { value: b }, `⎇ ${b}`);
         if (b === branch) o.selected = true;
@@ -1788,6 +1792,7 @@ export async function openRelease(comp) {
               pipeline: (pipe && (pipe.name || pipe.path)) || '',
               env: form.env,
               params: got.params,
+              branch: form.branch || '',
             });
             toast(t('{p0} {p1} → {p2} started', { p0: rel.component, p1: rel.version, p2: rel.env }), { title: t('Release created'), kind: 'success' });
             close();

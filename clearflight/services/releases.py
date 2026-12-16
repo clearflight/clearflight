@@ -51,7 +51,8 @@ class ReleaseService:
                params: Optional[Dict[str, Any]] = None, backend: Optional[str] = None,
                actor: str = "", request_id: str = "",
                pipeline_id: str = "",
-               actor_id: str = "", actor_source: str = "") -> Dict[str, Any]:
+               actor_id: str = "", actor_source: str = "",
+               branch: str = "") -> Dict[str, Any]:
         comp = self.components.require(component)
         pipe = self._pick_pipeline(comp, pipeline, env, pipeline_id)
 
@@ -74,9 +75,21 @@ class ReleaseService:
         merged: Dict[str, Any] = {}
         merged.update(pipe.get("params") or {})
         merged.update(params or {})
+        # Component metadata, namespaced so it cannot collide with the workflow's own vars.
+        # A template only describes metadata (see component_templates.py); it never changes
+        # what a release runs, so this is exposed for opt-in use in templates:
+        #   {{ component_meta.custom.jdk | default('17') }}
+        # `branch` is the branch chosen in the release dialog, falling back to the component's
+        # saved branch. The whole custom object travels with the release params (and evidence).
+        component_meta: Dict[str, Any] = {
+            "name": comp.get("name") or component,
+            "branch": (branch or comp.get("branch") or "").strip(),
+            "custom": dict(comp.get("custom") or {}),
+        }
         # The ledger fields must win: otherwise user params would make the "released version"
         # differ from the "executed version"
-        merged.update({"version": version, "component": component, "env": env})
+        merged.update({"version": version, "component": component, "env": env,
+                       "component_meta": component_meta})
 
         run = self.runs.create(
             workflow=pipe.get("name") or "",

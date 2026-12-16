@@ -94,6 +94,10 @@ Keys that exist, and nothing else:
 - Built-in variables: `run_id`, `workflow`, `workspace`, `artifacts_dir`, `clearflight_home`,
   `clearflight_examples`, `now`, `component`, `application_id`, `user`, `user_id`, `user_source`.
   They are written last and cannot be overridden by `vars`.
+- On a release, `component_meta` carries `{name, branch, custom}`: `branch` is the branch chosen
+  in the release dialog (or the component's saved branch) and `custom` is the component
+  template's values by field key. Read it explicitly, e.g.
+  `{{ component_meta.custom.jdk | default('17') }}`; it is absent for direct runs and schedules.
 - `artifacts:` paths are relative to `{{ workspace }}`. Only files inside the workspace can be
   collected.
 - Modules: the `clearflight_*` set (version bump, HTTP check, Docker build, Sonar scan/gate,

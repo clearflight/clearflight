@@ -27,6 +27,9 @@ class ReleaseCreateIn(BaseModel):
     pipeline_id: str = Field("", max_length=32,
                              description="Binding id (most precise, wins over pipeline/env)")
     params: Dict[str, Any] = Field(default_factory=dict)
+    branch: str = Field("", max_length=200,
+                        description="Branch chosen in the release dialog; exposed as "
+                                    "component_meta.branch (empty uses the component's branch)")
     backend: Optional[str] = Field(None, description="ansible / local / auto")
 
     @model_validator(mode="before")

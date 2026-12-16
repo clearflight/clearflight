@@ -132,6 +132,7 @@ def create_release(
             pipeline_id=payload.pipeline_id,
             env=payload.env,
             params=payload.params,
+            branch=payload.branch,
             backend=payload.backend,
             actor=p.username,
             actor_id=p.user_id,
