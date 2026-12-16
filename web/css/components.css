@@ -857,12 +857,16 @@
 .modal-backdrop {
   position: fixed; inset: 0; z-index: var(--z-modal);
   background: rgba(11, 15, 25, .48);
-  display: grid; place-items: center; padding: var(--sp-6);
+  /* The explicit 1fr track caps the grid area at the viewport: an implicit auto track sizes
+     itself to the modal's max-content, so one long unbroken <pre> line (a preview of a
+     minified artifact) widened the track to ~1.4M px and centered the 880px dialog far
+     off-screen -- leaving only the grey backdrop visible. */
+  display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: var(--sp-6);
   animation: fade-in var(--dur-base) var(--ease);
 }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 .modal {
-  width: min(640px, 100%); max-height: 86vh; display: flex; flex-direction: column;
+  width: min(640px, 100%); max-width: 100%; min-width: 0; max-height: 86vh; display: flex; flex-direction: column;
   background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
   animation: modal-in var(--dur-base) var(--ease);
 }
