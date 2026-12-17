@@ -1598,9 +1598,13 @@ export async function openRelease(comp) {
   };
   await applyPipe(form.pipeId);
 
+  // Spinner + label for the async "reading" states (repository refs and build-file version).
+  const loadingHint = (text) => h('span.comp-refs__hint', { 'aria-busy': 'true' },
+    h('span.spinner', { 'aria-hidden': 'true' }), text);
+
   /* Live repo info: only when a component is opened (i.e. the release modal opens) do we ask git.
      Not at component creation, and not from the list endpoint — only here, once. */
-  const refsHost = h('div.comp-refs', h('span.comp-refs__hint', t('Reading repository…')));
+  const refsHost = h('div.comp-refs', loadingHint(t('Reading repository…')));
 
   /* Release policy: check the selected pipeline. In block mode a violation disables "start release";
      warn mode only marks it yellow. Lookup failures (backend error) never block — a broken policy service must not stop releases. */
@@ -1646,8 +1650,7 @@ export async function openRelease(comp) {
     // Auto-read fills the version from the repository when the dialog opens; a value the user
     // has already edited by hand must never be overwritten by it.
     if (auto && versionTouched) return;
-    buildVersionHost.textContent = '';
-    buildVersionHost.textContent = t('Reading {p0}…', { p0: comp.build_file });
+    buildVersionHost.replaceChildren(...loadingHint(t('Reading {p0}…', { p0: comp.build_file })).childNodes);
     try {
       const res = await api.componentFileVersion(comp.name, branch);
       if (res.ok && res.version) {
@@ -1776,7 +1779,7 @@ export async function openRelease(comp) {
         t('No repository set — branch and tags unavailable')));
       return;
     }
-    refsHost.replaceChildren(h('span.comp-refs__hint', t('Reading repository…')));
+    refsHost.replaceChildren(loadingHint(t('Reading repository…')));
     try {
       paintRefs(await api.componentRefs(comp.name, refresh));
     } catch (e) {

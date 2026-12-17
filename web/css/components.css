@@ -1125,6 +1125,16 @@
   font-size: var(--fs-xs); color: var(--fg-subtle); font-weight: var(--fw-medium);
 }
 .comp-refs__hint { font-size: var(--fs-xs); color: var(--fg-subtle); line-height: 1.5; }
+/* Inline loading indicator: shown while the release dialog reads the repository refs or the
+   build-file version, so a slow remote does not look like a stuck dialog. */
+.comp-refs__hint .spinner {
+  display: inline-block; width: 11px; height: 11px; margin-right: 5px; vertical-align: -1.5px;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  animation: btn-spin .6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .comp-refs__hint .spinner { animation-duration: 1.8s; }
+}
 .chip--mono { font-family: var(--font-mono); }
 /* A tag is a button: it only appears on hover, so a row of dots does not steal attention */
 .chip--pick {
