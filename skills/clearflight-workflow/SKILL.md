@@ -101,7 +101,7 @@ Keys that exist, and nothing else:
 - `artifacts:` paths are relative to `{{ workspace }}`. Only files inside the workspace can be
   collected.
 - Modules: the `clearflight_*` set (version bump, HTTP check, Docker build, Sonar scan/gate,
-  Python script, Jenkins job) plus the built-in executor's modules — `shell`, `command`, `raw`,
+  Python script, Jenkins job, Jenkins log extract) plus the built-in executor's modules — `shell`, `command`, `raw`,
   `script`, `copy`, `template`, `file`, `stat`, `find`, `git`, `uri`, `set_fact`, `debug`,
   `fail`, `assert`, `lineinfile` — and any custom module under `modules/`. With Ansible
   installed, its whole module library and `playbook:` are available too. A system admin can
@@ -255,6 +255,41 @@ build page) into `jenkins/artifacts/<build_number>/<relativePath>` and expose th
 absolute paths or escapes), written atomically, and a failed/oversized download is recorded in
 `jk.artifact_errors` / the report instead of hiding the build result. The downloaded files are
 subject to the normal artifact secret scan when collected.
+
+**Extract values from the console log.** `clearflight_jenkins_log_extract` reads the console
+file the executor wrote (`{{ jk.console_log }}`) — or fetches `consoleText` with
+`url` + `job` + `build_number` — and pulls out the value of each keyword you name. Each value
+is returned under its own key, ready for `{{ extracted.purl }}`:
+
+```yaml
+- name: extract
+  module: clearflight_jenkins_log_extract
+  args:
+    log_file: "{{ jk.console_log }}"
+    keywords: [purl, version]          # purl=... / purl: ... / "purl": "..."
+  register: extracted
+
+- name: publish
+  module: clearflight_jenkins_log_extract
+  args:
+    url: "{{ jenkins_url }}"
+    user: "{{ cred.jenkins.user }}"
+    api_token: "{{ cred.jenkins.password }}"
+    job: platform/payments/service
+    build_number: "{{ jk.build_number }}"
+    keywords:
+      purl: 'PURL\s*=\s*(\S+)'         # custom regex: group 1 (or named group `value`)
+      image: {pattern: 'digest: (sha256:\S+)', required: false}
+```
+
+A bare keyword matches `key=value`, `key: value`, `key=>value`, `key:=value` and quoted JSON
+pairs, case-insensitively, with ANSI colour codes stripped; a mapping value is a regex. When a
+keyword repeats, `counts` has the total, `prefer: last|first` picks the returned value (default
+`last`), `lines` gives its line number and `matches` keeps up to `max_matches` values. A keyword
+with no match fails the step (`fail_on_missing: true`, the default) unless `fail_on_missing:
+false`, per-keyword `required: false`, or a `default` is given; unmatched names are still listed
+in `missing`. Extract results also live under `values` (use that for names colliding with
+module result keys). The token is only used for the request and never appears in the result.
 
 **Re-collect a build that already ran.** `build_number: 1042` reads an existing build's result
 and console into the same artifacts and returns them; nothing is triggered, `changed` is false.

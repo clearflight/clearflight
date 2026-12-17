@@ -323,7 +323,7 @@ web/               zero-build single-page UI (design tokens + components + routi
 modules/           custom modules (extension point): clearflight_hello / clearflight_http_check /
                    clearflight_version_bump / clearflight_sonar_scan / clearflight_sonar_gate /
                    clearflight_docker_build / clearflight_jenkins_executor /
-                   clearflight_python_script / _template
+                   clearflight_jenkins_log_extract / clearflight_python_script / _template
 examples/          reference workflows and playbooks (copy one out to use it)
 tests/             unittest cases (schema / engine / migrations / API / credentials / modules / context)
 ```

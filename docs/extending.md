@@ -268,6 +268,10 @@ result and write the console log plus a JSON status report into the workspace so
 them; queue timeout and build timeout are separate — keep the step's `timeout:` above their sum, since
 the engine kills the module there and a killed module cannot stop the build — and logs are scrubbed of
 the token before they are written),
+`clearflight_jenkins_log_extract` (read a Jenkins console log from a workspace file, inline text, or
+`url` + `job` + `build_number` and return the value of each requested keyword, e.g. `purl`, as clean
+register keys; auto matcher for `key=value` / `key: value` / JSON pairs, custom regex per keyword,
+ANSI stripping, optional/missing keyword handling, token never returned),
 `clearflight_python_script` (fetch a Python script from a git repository **pinned to a commit** and run
 it in isolation; see the security notes above).
 

@@ -283,6 +283,7 @@
 | 7.12 | Example seeding (into the current application's directory): workflows as files, components as rows, and the evidence templates whose pipeline is actually present | ✅ | `clearflight/services/seed.py` |
 | 7.13 | Workflows from a git repository (pinned rev + manual sync) | ✅ | `clearflight/services/workflow_sync.py` |
 | 7.14 | `clearflight_jenkins_executor` can download a build's archived Jenkins artifacts into `artifact_dir/<build_number>/...` (`collect_artifacts`, `artifact_include`, `artifact_max_bytes`) so the step's `artifacts:` collects them together with the console and report; paths are sanitised, downloads atomic, per-artifact failures reported in `artifact_errors` | ✅ | `modules/clearflight_jenkins_executor.py`, `tests/test_clearflight_jenkins_executor.py`, `examples/ci.jenkins.yml`, `skills/clearflight-workflow/SKILL.md` |
+| 7.15 | `clearflight_jenkins_log_extract`: extract the value of named keywords (e.g. `purl`) from a Jenkins console log read from `log_file` (e.g. `{{ jk.console_log }}`), `log_text`, or `url` + `job` + `build_number`; auto matcher for `key=value` / `key: value` / quoted JSON (case-insensitive, ANSI stripped) or custom regex per keyword, `prefer: last/first`, missing keyword fails by default (overridable), values and `values` exposed as register keys, token never returned | ✅ | `modules/clearflight_jenkins_log_extract.py`, `tests/test_clearflight_jenkins_log_extract.py`, `skills/clearflight-workflow/SKILL.md`, `examples/ci.jenkins.yml` |
 
 ---
 

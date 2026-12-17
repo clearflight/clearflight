@@ -70,6 +70,15 @@ stages:
     display: Report
     needs: [remote-build]
     steps:
+      - name: extract
+        module: clearflight_jenkins_log_extract
+        description: Pull keyword values (e.g. purl) out of the console log by name
+        args:
+          log_file: "{{ jk.console_log }}"   # or url + job + build_number to fetch directly
+          keywords: [purl]                   # purl=... / purl: ... / "purl": "..."
+          fail_on_missing: false             # optional value: listed in `missing` instead of failing
+        register: extracted
+
       - name: summary
         module: debug
         args:
