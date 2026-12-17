@@ -88,7 +88,7 @@ class TestGateDoesNotHoldAWorker(unittest.TestCase):
         engine = Engine(settings=SETTINGS, repos=repos(), max_workers=1)
         gated = engine.submit(load_workflow_file(write_workflow(GATE_WF, name="sched-gate")))
         self.addCleanup(lambda: repos().runs.delete(gated))
-        wait_until(lambda: _step_status(gated, "gate") == "manual", timeout=20)
+        wait_until(lambda: _step_status(gated, "gate") == "waiting", timeout=20)
 
         # One worker, and the parked run is holding none of it: a second run must get through.
         other = engine.submit(load_workflow_file(write_workflow(BUSY_WF, name="sched-busy")))
@@ -96,8 +96,8 @@ class TestGateDoesNotHoldAWorker(unittest.TestCase):
         wait_until(lambda: repos().runs.get(other)["status"] == "success", timeout=20)
 
         # ...and the parked run is still parked, not failed by the competition for the worker.
-        self.assertEqual(_step_status(gated, "gate"), "manual")
-        self.assertEqual(repos().runs.get(gated)["status"], "running")
+        self.assertEqual(_step_status(gated, "gate"), "waiting")
+        self.assertEqual(repos().runs.get(gated)["status"], "waiting")
 
         self.assertTrue(engine.trigger_step(gated, "build", "gate"))
         wait_until(lambda: repos().runs.get(gated)["status"] == "success", timeout=20)
@@ -121,7 +121,7 @@ class TestGateDeadlineIsAScan(unittest.TestCase):
         # Nothing drives this run except the scheduler's tick, so an expiry that happens at all
         # proves it was the scan and not a thread sitting on the gate.
         wait_until(lambda: _step_status(rid, "gate") == "timed_out", timeout=20)
-        wait_until(lambda: repos().runs.get(rid)["status"] not in ("pending", "running"),
+        wait_until(lambda: repos().runs.get(rid)["status"] not in ("pending", "running", "waiting"),
                    timeout=20)
         row = repos().runs.get(rid)
         self.assertIn(row["status"], ("failed", "timed_out"),

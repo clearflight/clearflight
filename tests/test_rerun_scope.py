@@ -146,9 +146,9 @@ class TestRerunScope(_Case):
         wf = load_workflow_file(write_workflow(GATES, name="rr-scope-gates"))
         run_id = self.engine.submit(wf)
         self._runs.append(run_id)
-        wait_until(lambda: self._status(run_id, "first") == "manual", timeout=20)
+        wait_until(lambda: self._status(run_id, "first") == "waiting", timeout=20)
         self.engine.trigger_step(run_id, "s", "first")
-        wait_until(lambda: self._status(run_id, "second") == "manual", timeout=20)
+        wait_until(lambda: self._status(run_id, "second") == "waiting", timeout=20)
         self.engine.trigger_step(run_id, "s", "second")
         self._wait(run_id)
         self.assertTrue(self._step(run_id, "second")["approved_at"])
@@ -157,7 +157,7 @@ class TestRerunScope(_Case):
         # that a person approved it are left alone.
         self.assertTrue(self.engine.submit_rerun(
             wf, run_id, "s", "first", include_downstream=False))
-        wait_until(lambda: self._status(run_id, "first") == "manual", timeout=20)
+        wait_until(lambda: self._status(run_id, "first") == "waiting", timeout=20)
 
         self.assertEqual(self._status(run_id, "second"), "success")
         self.assertTrue(self._step(run_id, "second")["approved_at"])

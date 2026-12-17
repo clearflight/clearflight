@@ -187,7 +187,7 @@ class RunRepository:
         with self.pool.transaction() as conn:
             cur = conn.execute(
                 "UPDATE runs SET owner=%s, lease_until=%s"
-                " WHERE id=%s AND status IN ('pending','running')"
+                " WHERE id=%s AND status IN ('pending','running','waiting')"
                 "   AND (owner IN ('', %s) OR lease_until < %s)",
                 (owner, until, run_id, owner, now),
             )
@@ -219,7 +219,7 @@ class RunRepository:
         with self.pool.transaction() as conn:
             conn.execute(
                 "UPDATE runs SET status='pending', owner='', lease_until=''"
-                " WHERE id=%s AND owner=%s AND status='running'",
+                " WHERE id=%s AND owner=%s AND status IN ('running','waiting')",
                 (run_id, owner),
             )
 
@@ -227,7 +227,7 @@ class RunRepository:
         """Every run that still has work: cheap enough to scan each tick."""
         with self.pool.acquire() as conn:
             rows = conn.execute(
-                "SELECT * FROM runs WHERE status IN ('pending','running')"
+                "SELECT * FROM runs WHERE status IN ('pending','running','waiting')"
                 " ORDER BY created_at LIMIT %s", (limit,)).fetchall()
         return [self._map(r) for r in rows if r is not None]
 
@@ -275,7 +275,7 @@ class RunRepository:
             # UPDATE then re-evaluates against our committed state instead of racing us.
             rows = conn.execute(
                 "SELECT id, owner, lease_until FROM runs"
-                " WHERE status IN ('pending','running') FOR UPDATE").fetchall()
+                " WHERE status IN ('pending','running','waiting') FOR UPDATE").fetchall()
             orphans = [r["id"] for r in rows
                        if not r["owner"] or (r["lease_until"] or "") < now
                        or can_steal(r["owner"])]
@@ -288,14 +288,14 @@ class RunRepository:
                 f" WHERE status='running' AND run_id IN ({marks})", tuple(orphans))
             runs = conn.execute(
                 f"UPDATE runs SET status='pending', owner='', lease_until=''"
-                f" WHERE id IN ({marks}) AND status='running'", tuple(orphans))
+                f" WHERE id IN ({marks}) AND status IN ('running','waiting')", tuple(orphans))
         return {"runs": runs.rowcount, "steps": steps.rowcount}
 
     def unfinished(self) -> List[Dict[str, Any]]:
         """Runs that claim to be executing (used by startup to decide whether to warn)."""
         with self.pool.acquire() as conn:
             rows = conn.execute(
-                "SELECT * FROM runs WHERE status='running'").fetchall()
+                "SELECT * FROM runs WHERE status IN ('running','waiting')").fetchall()
         return [self._map(r) for r in rows]
 
     def page(self, limit: int = 20, cursor: str = "", status: str = "",
@@ -340,11 +340,11 @@ class RunRepository:
         with self.pool.acquire() as conn:
             return conn.execute(
                 "SELECT COUNT(*) c FROM runs WHERE application_id=%s"
-                " AND status IN ('pending','running')", (application_id,)
+                " AND status IN ('pending','running','waiting')", (application_id,)
             ).fetchone()["c"]
 
     def list_active(self, application_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        sql = "SELECT * FROM runs WHERE status IN ('pending','running')"
+        sql = "SELECT * FROM runs WHERE status IN ('pending','running','waiting')"
         args: List[Any] = []
         if application_id is not None:
             sql += " AND application_id = %s"
@@ -361,13 +361,13 @@ class RunRepository:
             cur = conn.execute(
                 "UPDATE runs SET status='canceled', finished_at=%s,"
                 " message=CASE WHEN message='' THEN 'System restart, run canceled' ELSE message END"
-                " WHERE status IN ('pending','running') AND created_at < %s",
+                " WHERE status IN ('pending','running','waiting') AND created_at < %s",
                 (older_than_iso, older_than_iso),
             )
             n = cur.rowcount or 0
             if n:
                 conn.execute(
-                    "UPDATE stage_runs SET status='canceled' WHERE status IN ('pending','running')"
+                    "UPDATE stage_runs SET status='canceled' WHERE status IN ('pending','running','waiting')"
                     " AND run_id IN (SELECT id FROM runs WHERE status='canceled')"
                 )
                 # steps can also be 'manual' (waiting for a human approval gate): missing them
@@ -375,7 +375,7 @@ class RunRepository:
                 # them (Phase-2 review issue 3)
                 conn.execute(
                     "UPDATE step_runs SET status='canceled' WHERE status IN"
-                    " ('pending','running','manual')"
+                    " ('pending','running','manual','waiting')"
                     " AND run_id IN (SELECT id FROM runs WHERE status='canceled')"
                 )
             return n
@@ -618,7 +618,8 @@ class StepRepository:
                 " COUNT(*) AS total,"
                 " SUM(CASE WHEN status IN ('success','failed','skipped','canceled')"
                 " THEN 1 ELSE 0 END) AS done,"
-                " SUM(CASE WHEN status='manual' THEN 1 ELSE 0 END) AS manual"
+                " SUM(CASE WHEN status IN ('manual','waiting') THEN 1 ELSE 0 END) AS manual,"
+                " SUM(CASE WHEN status IN ('manual','waiting') THEN 1 ELSE 0 END) AS waiting"
                 " FROM step_runs WHERE run_id IN (" + marks + ") GROUP BY run_id",
                 tuple(run_ids),
             ).fetchall()
@@ -627,6 +628,7 @@ class StepRepository:
                 "total": int(r["total"] or 0),
                 "done": int(r["done"] or 0),
                 "manual": int(r["manual"] or 0),
+                "waiting": int(r["waiting"] or 0),
             }
             for r in rows
         }
@@ -646,7 +648,7 @@ class StepRepository:
         """
         with self.pool.transaction() as conn:
             conn.execute(
-                "UPDATE step_runs SET status='manual', gate_deadline=%s, owner='',"
+                "UPDATE step_runs SET status='waiting', gate_deadline=%s, owner='',"
                 " lease_until='' WHERE id=%s", (deadline or "", step_id))
 
     def approve(self, step_id: str, by: str = "") -> bool:
@@ -664,16 +666,16 @@ class StepRepository:
                 # approval. That matters right after a rerun: the caller may approve before
                 # the reset has reached this step, and dropping the approval there would make
                 # the gate silently ignore a click that was acknowledged as accepted.
-                " status=CASE WHEN status='manual' THEN 'pending' ELSE status END,"
+                " status=CASE WHEN status IN ('manual','waiting') THEN 'pending' ELSE status END,"
                 " approved_at=%s, approved_by=%s, gate_deadline='',"
-                " message=CASE WHEN status='manual' THEN '' ELSE message END"
+                " message=CASE WHEN status IN ('manual','waiting') THEN '' ELSE message END"
                 " WHERE id=%s AND status NOT IN ('success','failed','skipped','timed_out')",
                 (_now(), by or "", step_id))
             return cur.rowcount > 0
 
     def expired_gates(self, limit: int = 50, run_id: str = "") -> List[Dict[str, Any]]:
         """Parked steps whose approval deadline has passed (all runs, or one run)."""
-        sql = ("SELECT * FROM step_runs WHERE status='manual' AND gate_deadline != ''"
+        sql = ("SELECT * FROM step_runs WHERE status IN ('manual','waiting') AND gate_deadline != ''"
                " AND gate_deadline < %s")
         params: List[Any] = [_now()]
         if run_id:
@@ -690,7 +692,8 @@ class StepRepository:
         with self.pool.transaction() as conn:
             cur = conn.execute(
                 "UPDATE step_runs SET status='timed_out', message=%s, gate_deadline=''"
-                " WHERE id=%s AND status='manual' AND gate_deadline != '' AND gate_deadline < %s",
+                " WHERE id=%s AND status IN ('manual','waiting')"
+                " AND gate_deadline != '' AND gate_deadline < %s",
                 (message, step_id, _now()))
             return cur.rowcount > 0
 

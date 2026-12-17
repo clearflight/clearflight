@@ -109,7 +109,7 @@ class RunAuditTest(unittest.TestCase):
 
     def test_approving_a_gate_writes_a_row(self):
         run_id = self._create("audit-gate")
-        wait_until(lambda: _step_status(run_id, "deploy", "gate") == "manual", timeout=20)
+        wait_until(lambda: _step_status(run_id, "deploy", "gate") == "waiting", timeout=20)
         self.assertTrue(svc().trigger_step(run_id, "deploy", "gate", actor="bob",
                                            request_id="req-1"))
         row = next(r for r in self._rows(run_id) if r["action"] == "run.approve")
@@ -119,7 +119,7 @@ class RunAuditTest(unittest.TestCase):
 
     def test_inputs_record_field_names_not_values(self):
         run_id = self._create("audit-input")
-        wait_until(lambda: _step_status(run_id, "deploy", "confirm") == "manual", timeout=20)
+        wait_until(lambda: _step_status(run_id, "deploy", "confirm") == "waiting", timeout=20)
         svc().submit_inputs(run_id, "deploy", "confirm",
                             {"version": "1.2.3", "env": "prod"}, actor="carol",
                             request_id="req-2")

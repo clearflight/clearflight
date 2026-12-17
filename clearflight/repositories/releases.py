@@ -251,7 +251,7 @@ class ReleaseRepository:
                 "SELECT COUNT(*) c FROM releases r WHERE r.application_id=%s AND r.component=%s"
                 " AND r.version=%s AND r.env=%s AND COALESCE("
                 "  (SELECT s.status FROM runs s WHERE s.id = r.run_id), r.status)"
-                " IN ('pending','running')",
+                " IN ('pending','running','waiting')",
                 (application_id, component, version, env)).fetchone()
         return bool(row["c"])
 

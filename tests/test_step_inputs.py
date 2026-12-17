@@ -347,13 +347,13 @@ class TestInputsEngine(unittest.TestCase):
         engine = Engine(settings=SETTINGS, repos=repos())
         run_id = engine.submit(wf)
 
-        wait_until(lambda: _status(run_id, "confirm-release") == "manual", timeout=20)
+        wait_until(lambda: _status(run_id, "confirm-release") == "waiting", timeout=20)
         # downstream must not run before submission
         self.assertNotEqual(_status(run_id, "record-release"), "success")
 
         engine.submit_inputs(run_id, "deploy", "confirm-release",
                              {"version": "1.2.3", "env": "prod"})
-        wait_until(lambda: _status(run_id, "confirm-hotfix") == "manual", timeout=20)
+        wait_until(lambda: _status(run_id, "confirm-hotfix") == "waiting", timeout=20)
         self.assertEqual(_status(run_id, "confirm-release"), "success")
         self.assertEqual(_status(run_id, "record-release"), "success")
 
@@ -386,7 +386,7 @@ class TestInputsEngine(unittest.TestCase):
         wf = load_workflow_file(write_workflow(ISO_WF, name="inp-reject"))
         engine = Engine(settings=SETTINGS, repos=repos())
         run_id = engine.submit(wf)
-        wait_until(lambda: _status(run_id, "confirm-release") == "manual", timeout=20)
+        wait_until(lambda: _status(run_id, "confirm-release") == "waiting", timeout=20)
         # a step with inputs cannot be released by trigger alone without values
         self.assertFalse(engine.trigger_step(run_id, "deploy", "confirm-release"))
         engine.cancel(run_id)
@@ -396,7 +396,7 @@ class TestInputsEngine(unittest.TestCase):
         wf = load_workflow_file(write_workflow(ISO_WF, name="inp-invalid"))
         engine = Engine(settings=SETTINGS, repos=repos())
         run_id = engine.submit(wf)
-        wait_until(lambda: _status(run_id, "confirm-release") == "manual", timeout=20)
+        wait_until(lambda: _status(run_id, "confirm-release") == "waiting", timeout=20)
 
         with self.assertRaises(InputError) as cm:
             engine.submit_inputs(run_id, "deploy", "confirm-release",
@@ -404,7 +404,7 @@ class TestInputsEngine(unittest.TestCase):
         self.assertEqual(cm.exception.code, "invalid_values")
         self.assertIn("version", cm.exception.errors)
         # still not released after the rejection
-        self.assertEqual(_status(run_id, "confirm-release"), "manual")
+        self.assertEqual(_status(run_id, "confirm-release"), "waiting")
         engine.cancel(run_id)
         wait_until(lambda: not engine.is_active(run_id), timeout=30)
 
@@ -412,7 +412,7 @@ class TestInputsEngine(unittest.TestCase):
         wf = load_workflow_file(write_workflow(ISO_WF, name="inp-nostep"))
         engine = Engine(settings=SETTINGS, repos=repos())
         run_id = engine.submit(wf)
-        wait_until(lambda: _status(run_id, "confirm-release") == "manual", timeout=20)
+        wait_until(lambda: _status(run_id, "confirm-release") == "waiting", timeout=20)
         with self.assertRaises(InputError) as cm:
             engine.submit_inputs(run_id, "deploy", "nope", {"version": "1.0.0"})
         self.assertEqual(cm.exception.code, "step_not_found")
@@ -423,7 +423,7 @@ class TestInputsEngine(unittest.TestCase):
         wf = load_workflow_file(write_workflow(PLAIN_WF, name="inp-plain"))
         engine = Engine(settings=SETTINGS, repos=repos())
         run_id = engine.submit(wf)
-        wait_until(lambda: _status(run_id, "gate") == "manual", timeout=20)
+        wait_until(lambda: _status(run_id, "gate") == "waiting", timeout=20)
         with self.assertRaises(InputError) as cm:
             engine.submit_inputs(run_id, "build", "gate", {"x": "1"})
         self.assertEqual(cm.exception.code, "no_inputs")
@@ -438,7 +438,7 @@ class TestInputsEngine(unittest.TestCase):
         wf = load_workflow_file(write_workflow(ISO_WF, name="inp-defaults"))
         engine = Engine(settings=SETTINGS, repos=repos())
         run_id = engine.submit(wf)
-        wait_until(lambda: _status(run_id, "confirm-release") == "manual", timeout=20)
+        wait_until(lambda: _status(run_id, "confirm-release") == "waiting", timeout=20)
         out = engine.submit_inputs(run_id, "deploy", "confirm-release",
                                    {"version": "2.0.0"})
         self.assertEqual(out, {"version": "2.0.0", "env": "staging"})

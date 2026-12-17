@@ -135,7 +135,7 @@ export function mountComponents(el) {
     if (document.hidden) return;
     const active = (state.components || []).some((c) => {
       const s = c.last_release?.status;
-      return s === 'running' || s === 'pending';
+      return ['running', 'pending', 'waiting'].includes(s);
     });
     if (active) refreshSoon();
   }, 5000);

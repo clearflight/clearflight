@@ -64,7 +64,7 @@ export function mountReleases(el) {
   });
   pollTimer = setInterval(() => {
     if (document.hidden) return;
-    const active = (state.releases.items || []).some((r) => r.status === 'running' || r.status === 'pending');
+    const active = (state.releases.items || []).some((r) => ['running', 'pending', 'waiting'].includes(r.status));
     if (active) refreshSoon();
   }, 5000);
 }
@@ -191,6 +191,7 @@ function paint() {
         option('', t('All'), f.status),
         option('running', t('Running'), f.status),
         option('pending', t('Queued'), f.status),
+        option('waiting', t('Waiting'), f.status),
         option('success', t('Success'), f.status),
         option('failed', t('Failed'), f.status),
         option('canceled', t('Canceled'), f.status))),

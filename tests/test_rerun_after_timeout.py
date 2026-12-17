@@ -73,7 +73,7 @@ class RerunAfterTimeoutTestCase(unittest.TestCase):
     def _parked_step(self, eng: Engine, run_id: str) -> dict:
         return wait_until(
             lambda: next((s for s in eng.repos.steps.list_by_run(run_id)
-                          if s["name"] == "sign-off" and s["status"] == "manual"), None),
+                          if s["name"] == "sign-off" and s["status"] == "waiting"), None),
             timeout=10)
 
     def test_rerun_after_timeout_parks_and_completes(self):
@@ -82,14 +82,14 @@ class RerunAfterTimeoutTestCase(unittest.TestCase):
 
         self.assertTrue(eng.submit_rerun(wf, rid, "approval", "sign-off", {}))
         step = self._parked_step(eng, rid)
-        self.assertTrue(step["status"] == "manual")
+        self.assertTrue(step["status"] == "waiting")
 
         # The exact tick that used to kill the rerun: deadline = original start + 3s, hours in
         # the past by now. With the attempt clock it is the rerun's own start, so this is a
         # no-op instead of "Run timed out ... and was terminated".
         eng._advance(rid)
         run = eng.repos.runs.get(rid)
-        self.assertEqual(run["status"], "running", run["message"])
+        self.assertEqual(run["status"], "waiting", run["message"])
         self.assertEqual(run["timed_out"], 0)
 
         eng.submit_inputs(rid, "approval", "sign-off", {"note": "CHG-20261105"})

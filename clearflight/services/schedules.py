@@ -35,7 +35,7 @@ _log = get_logger("clearflight.services.schedules")
 
 MAX_NAME = 64
 MAX_SCHEDULES_PER_APP = 50
-ACTIVE_STATUSES = ("pending", "queued", "running")
+ACTIVE_STATUSES = ("pending", "queued", "running", "waiting")
 
 
 def _now() -> datetime:

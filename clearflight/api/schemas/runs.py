@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .common import AuditOut
 
-STATUS = ("pending", "running", "success", "failed", "skipped", "canceled", "manual")
+STATUS = ("pending", "running", "waiting", "success", "failed", "skipped", "canceled",
+          "timed_out", "manual")
 
 
 class RunCreateIn(BaseModel):

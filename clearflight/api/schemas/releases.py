@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-STATUS = ("pending", "running", "success", "failed", "canceled")
+STATUS = ("pending", "running", "waiting", "success", "failed", "canceled", "timed_out")
 
 
 class ReleaseCreateIn(BaseModel):

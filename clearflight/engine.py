@@ -1198,7 +1198,7 @@ class Engine:
         except Exception as exc:          # noqa: BLE001 - never let this decide the run
             _log.warning("cannot inspect gates of %s: %s", run_id, exc)
             return False
-        return any(r["status"] == "manual" and (r.get("gate_deadline") or "")
+        return any(r["status"] in ("manual", "waiting") and (r.get("gate_deadline") or "")
                    for r in rows)
 
     def _advance(self, run_id: str) -> str:
@@ -1584,13 +1584,29 @@ class Engine:
             return self._settle_stage(run_id, wf, run, stage, stage_id, row, results)
         if "running" in states:
             return "busy"          # a layer task of this process owns it
-        if "manual" in states:
-            # Parked behind an approval: no thread, no polling. The approval itself wakes us.
+        if any(s in ("manual", "waiting") for s in states):
+            # Parked behind an approval / input gate: no thread, no polling. The approval itself
+            # wakes us. Stage and run mirror the wait so the release list shows "waiting"
+            # instead of an active "running" release that is only blocked on a person.
+            if row["status"] != "waiting":
+                self.repos.stages.update(stage_id, status="waiting")
+                self._emit_stage(run_id, stage_id)
+            if run.get("status") != "waiting":
+                self.repos.runs.update(run_id, status="waiting")
+                events.emit(run_id, "run", run=self.repos.runs.get(run_id))
             return "idle"
         if cancel.is_set():
             # A cancel is progress, not idleness: report "busy" so the driver loops once more
             # and lands in `_finish` instead of parking a run the user already stopped.
             return "busy"
+        # Work can proceed: leave the waiting state written while the gate was parked.
+        if row["status"] == "waiting":
+            self.repos.stages.update(stage_id, status="running")
+            self._emit_stage(run_id, stage_id)
+            row = dict(row, status="running")
+        if run.get("status") == "waiting":
+            self.repos.runs.update(run_id, status="running")
+            events.emit(run_id, "run", run=self.repos.runs.get(run_id))
         return self._dispatch_layer(run_id, stage, layer_idx)
 
     def _layers_of(self, stage: Stage) -> List[List[Step]]:
@@ -2224,7 +2240,7 @@ class Engine:
                 logstore.append(run_id, "info",
                                 f"===== stage [{stage.name}] paused at an approval gate =====",
                                 stage=stage.name)
-                self.repos.runs.update(run_id, status="running", phase="prepared",
+                self.repos.runs.update(run_id, status="waiting", phase="prepared",
                                        finished_at=None, duration_ms=None,
                                        owner="", lease_until="")
                 self._wake(run_id)
@@ -2841,7 +2857,7 @@ class Engine:
         # primary-key read per step -- the same row `steps.create` just looked up by
         # (stage_id, name) -- buys that across a rolling upgrade.
         gate_required = (needs_input or role_gate or effective_trigger == "manual"
-                         or approval.get("status") == "manual")
+                         or approval.get("status") in ("manual", "waiting"))
         if gate_required:
             # The approval is a row, not an Event. An Event cannot be set by another instance,
             # does not survive a restart, and forces a thread to sit and wait on it -- which is
@@ -2867,9 +2883,9 @@ class Engine:
                 deadline = ""
                 if self.settings.manual_gate_timeout and self.settings.manual_gate_timeout > 0:
                     deadline = _lease(self.settings.manual_gate_timeout)
-                # `park` writes manual + deadline and drops the execution lease in one UPDATE.
+                # `park` writes waiting + deadline and drops the execution lease in one UPDATE.
                 # Returning here is what frees the thread: the layer task ends, the scheduler
-                # sees a manual step and idles, and an approval wakes it again days later.
+                # sees a waiting step and idles, and an approval wakes it again days later.
                 self.repos.steps.park(step_id, deadline)
                 self._emit_step(run_id, stage_id, step_id)
                 logstore.append(run_id, "info",

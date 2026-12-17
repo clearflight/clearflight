@@ -152,7 +152,7 @@ class InputsApiCase(unittest.TestCase):
 class TestInputForms(InputsApiCase):
     def test_input_forms_lists_gated_steps(self):
         run_id = self._start()
-        self._await_status(run_id, "confirm-release", "manual")
+        self._await_status(run_id, "confirm-release", "waiting")
 
         r = self.client.get(f"/api/v1/runs/{run_id}/input-forms")
         self.assertEqual(r.status_code, 200, r.text)
@@ -170,7 +170,7 @@ class TestInputForms(InputsApiCase):
 
     def test_input_defaults_rendered_from_context(self):
         run_id = self._start(workflow="inputs-prerender")
-        self._await_status(run_id, "confirm", "manual")
+        self._await_status(run_id, "confirm", "waiting")
 
         r = self.client.get(f"/api/v1/runs/{run_id}/input-forms")
         self.assertEqual(r.status_code, 200, r.text)
@@ -185,7 +185,7 @@ class TestInputForms(InputsApiCase):
 
     def test_step_inputs_spec_and_values(self):
         run_id = self._start()
-        self._await_status(run_id, "confirm-release", "manual")
+        self._await_status(run_id, "confirm-release", "waiting")
 
         r = self.client.get(f"/api/v1/runs/{run_id}/steps/deploy/confirm-release/inputs")
         self.assertEqual(r.status_code, 200, r.text)
@@ -207,7 +207,7 @@ class TestInputForms(InputsApiCase):
 
     def test_unknown_step_404(self):
         run_id = self._start()
-        self._await_status(run_id, "confirm-release", "manual")
+        self._await_status(run_id, "confirm-release", "waiting")
         r = self.client.get(f"/api/v1/runs/{run_id}/steps/deploy/nope/inputs")
         self.assertEqual(r.status_code, 404, r.text)
 
@@ -215,7 +215,7 @@ class TestInputForms(InputsApiCase):
 class TestSubmitInputs(InputsApiCase):
     def test_submit_releases_and_downstream_runs(self):
         run_id = self._start()
-        self._await_status(run_id, "confirm-release", "manual")
+        self._await_status(run_id, "confirm-release", "waiting")
 
         r = self.client.post(
             f"/api/v1/runs/{run_id}/steps/deploy/confirm-release/inputs",
@@ -225,7 +225,7 @@ class TestSubmitInputs(InputsApiCase):
         self.assertEqual(r.json()["values"], {"version": "2.0.0", "env": "staging"})
 
         self._await_status(run_id, "record", "success", timeout=25)
-        self._await_status(run_id, "confirm-hotfix", "manual", timeout=25)
+        self._await_status(run_id, "confirm-hotfix", "waiting", timeout=25)
 
         # Each step stores its values in isolation
         ctx = repos().contexts
@@ -245,7 +245,7 @@ class TestSubmitInputs(InputsApiCase):
 
     def test_validation_error_envelope(self):
         run_id = self._start()
-        self._await_status(run_id, "confirm-release", "manual")
+        self._await_status(run_id, "confirm-release", "waiting")
 
         # version does not match the pattern
         r = self.client.post(
@@ -258,11 +258,11 @@ class TestSubmitInputs(InputsApiCase):
         # The gate was not released
         for row in repos().steps.list_by_run(run_id):
             if row["name"] == "confirm-release":
-                self.assertEqual(row["status"], "manual")
+                self.assertEqual(row["status"], "waiting")
 
     def test_missing_required_rejected(self):
         run_id = self._start()
-        self._await_status(run_id, "confirm-release", "manual")
+        self._await_status(run_id, "confirm-release", "waiting")
         r = self.client.post(
             f"/api/v1/runs/{run_id}/steps/deploy/confirm-release/inputs",
             json={"values": {}})
@@ -270,7 +270,7 @@ class TestSubmitInputs(InputsApiCase):
 
     def test_trigger_rejected_for_input_step(self):
         run_id = self._start()
-        self._await_status(run_id, "confirm-release", "manual")
+        self._await_status(run_id, "confirm-release", "waiting")
         r = self.client.post(
             f"/api/v1/runs/{run_id}/steps/deploy/confirm-release/trigger")
         # A step with inputs must go through the submit API; trigger should be rejected (4xx)

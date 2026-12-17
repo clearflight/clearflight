@@ -126,7 +126,7 @@ class _Base(unittest.TestCase):
     def _wait_manual(self, rid: str, stage: str = "uat", step: str = "sign-off") -> None:
         def ready():
             for row in repos().steps.list_by_run(rid):
-                if row["name"] == step and row["status"] == "manual":
+                if row["name"] == step and row["status"] == "waiting":
                     return True
             return False
         wait_until(ready, timeout=15)
@@ -208,7 +208,7 @@ class TestStepRoleGate(_Base):
         # While sign-off waits for QA, the plain gate has not been reached yet.
         for row in repos().steps.list_by_run(rid):
             if row["name"] == "confirm":
-                self.assertNotEqual(row["status"], "manual", row)
+                self.assertNotEqual(row["status"], "waiting", row)
 
         self.assertEqual(self._trigger(rid, self.qa).status_code, 200)
         # The plain gate is a gate too: it waits for a member instead of running through.

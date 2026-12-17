@@ -267,6 +267,7 @@ export default {
   'Automatic': '自动执行',
   'Available types': '可用类型',
   'Available workflow definitions': '可用流水线定义',
+  'Waiting': '等待中',
   'Awaiting manual trigger': '等待手动触发',
   'Back to form': '返回表单',
   'Back to releases': '返回发布流程',

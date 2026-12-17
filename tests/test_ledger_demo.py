@@ -150,7 +150,7 @@ class DemoRunTest(unittest.TestCase):
         cls.run_id = engine.submit(wf, application_id=cls.app,
                                    actor="release-bot")
 
-        wait_until(lambda: cls._step_status("release_approval") == "manual", timeout=30)
+        wait_until(lambda: cls._step_status("release_approval") == "waiting", timeout=30)
         engine.submit_inputs(cls.run_id, "approval", "release_approval",
                              {"change_ticket": "CHG-20261212", "strategy": "blue-green",
                               "canary_percent": 25, "go_prod": True}, by="release-bot")

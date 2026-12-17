@@ -475,7 +475,7 @@ class TestScheduleApi(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         run_id = r.json()["run_id"]
         self.assertTrue(run_id)
-        wait_until(lambda: any(row["name"] == "sign-off" and row["status"] == "manual"
+        wait_until(lambda: any(row["name"] == "sign-off" and row["status"] == "waiting"
                                for row in repos().steps.list_by_run(run_id)), timeout=20)
         # A parked run is not terminal: cancel it so it does not hold the active-run quota and
         # does not leak into later cases
@@ -494,7 +494,7 @@ class TestScheduleApi(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         run_id = r.json()["run_id"]
         self.assertTrue(run_id)
-        wait_until(lambda: any(row["name"] == "sign-off" and row["status"] == "manual"
+        wait_until(lambda: any(row["name"] == "sign-off" and row["status"] == "waiting"
                                for row in repos().steps.list_by_run(run_id)), timeout=20)
         self.client.post(f"/api/v1/runs/{run_id}/cancel", headers=self.admin)
 

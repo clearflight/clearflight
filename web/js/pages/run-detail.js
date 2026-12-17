@@ -144,7 +144,7 @@ export function mountRunDetail(el, id) {
   });
   pollTimer = setInterval(() => {
     const cur = state.current.data;
-    if (!cur || !['running', 'pending'].includes(cur.status)) return;
+    if (!cur || !['running', 'pending', 'waiting'].includes(cur.status)) return;
     if (document.hidden) return;
     refreshSoon();
   }, 4000);
@@ -346,7 +346,7 @@ function paint({ force = false } = {}) {
     return;
   }
   lastRenderKey = key;
-  const active = ['running', 'pending'].includes(run.status);
+  const active = ['running', 'pending', 'waiting'].includes(run.status);
 
   const head = h('div.page-head',
     h('div',
@@ -477,9 +477,9 @@ function tabBtn(name, label, countNode = null) {
 function overviewTab(run) {
   const stages = run.stages || [];
   // No rerun button while running: an injected execution would fight the running engine over state
-  const canRerun = !['running', 'pending'].includes(run.status);
+  const canRerun = !['running', 'pending', 'waiting'].includes(run.status);
   // A manual trigger only makes sense while the run is still active (blocked on a manual gate)
-  const canTrigger = ['running', 'pending'].includes(run.status);
+  const canTrigger = ['running', 'pending', 'waiting'].includes(run.status);
   if (!stages.length) {
     return h('div.card', h('div.card__body', EmptyState({ icon: '🧩', title: t('No stages yet'), desc: t('It may have just started, or been canceled.') })));
   }

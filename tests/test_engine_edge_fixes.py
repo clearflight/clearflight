@@ -214,7 +214,7 @@ stages:
         rid = eng.submit(wf)
         self.addCleanup(lambda: repos().runs.delete(rid))
 
-        wait_until(lambda: all(r.get("status") == "manual"
+        wait_until(lambda: all(r.get("status") == "waiting"
                                for r in repos().steps.list_by_run(rid)
                                if r["name"] in ("a-b", "b"))
                    and len(repos().steps.list_by_run(rid)) >= 2, timeout=20)

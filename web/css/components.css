@@ -288,7 +288,7 @@
 .badge--skipped { background: var(--skipped-bg); color: var(--skipped-fg); }
 .badge--canceled { background: var(--canceled-bg); color: var(--canceled-fg); }
 .badge--timed_out { background: var(--canceled-bg); color: var(--canceled-fg); }
-.badge--manual { background: var(--warn-bg); color: var(--warn-fg); }
+.badge--manual, .badge--waiting { background: var(--warn-bg); color: var(--warn-fg); }
 .badge--neutral { background: var(--bg-inset); color: var(--fg-muted); }
 .badge--brand { background: var(--brand-50); color: var(--brand-700); }
 .badge--compact { padding: 2px 7px; }
@@ -320,7 +320,7 @@
   --sd-fill: color-mix(in oklab, var(--canceled-fg) 80%, var(--bg-surface)); }
 .status-dot.is-timed_out { color: var(--canceled-fg); --sd-bg: var(--canceled-bg);
   --sd-fill: color-mix(in oklab, var(--canceled-fg) 80%, var(--bg-surface)); }
-.status-dot.is-manual { color: var(--warn-fg); --sd-bg: var(--warn-bg);
+.status-dot.is-manual, .status-dot.is-waiting { color: var(--warn-fg); --sd-bg: var(--warn-bg);
   --sd-fill: color-mix(in oklab, var(--warn-fg) 80%, var(--bg-surface)); }
 .status-dot.is-skipped, .status-dot.is-pending {
   background: transparent;

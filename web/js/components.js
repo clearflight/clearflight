@@ -18,6 +18,7 @@ export const STATUS_TEXT = {
   get skipped() { return t('Skipped'); },
   get canceled() { return t('Canceled'); },
   get timed_out() { return t('Timed out'); },
+  get waiting() { return t('Waiting'); },
   get manual() { return t('Awaiting manual trigger'); },
 };
 
@@ -39,6 +40,7 @@ const STATUS_PATHS = {
   // spinner uses an arc: CSS rotation
   running: 'M6 1.8a4.2 4.2 0 1 0 4.2 4.2',
   pending: 'M6 3v3.2l2.1 1.4',
+  waiting: 'M6 3v3.2l2.1 1.4',
   manual: 'M4 3.2v5.6 M8 3.2v5.6',
   skipped: 'M3 6h6',
   canceled: 'M3.4 3.4l5.2 5.2 M8.6 3.4 3.4 8.6',
@@ -789,7 +791,7 @@ export function parseLabels(text) {
 }
 
 export function ReleaseRow(rel, { columns = [], onCancel, selected, onSelect } = {}) {
-  const running = rel.status === 'running' || rel.status === 'pending';
+  const running = ['running', 'pending', 'waiting'].includes(rel.status);
   const byName = new Map((rel.stages || []).map((s) => [s.name, s]));
   const href = rel.run_id ? `#/runs/${rel.run_id}` : null;
   const labels = rel.tags || [];
@@ -865,6 +867,8 @@ const rememberOpen = (openState, key, value) => {
   if (openState && typeof openState.set === 'function') openState.set(key, value);
 };
 
+const isWaiting = (status) => status === 'waiting' || status === 'manual';
+
 export function StepRow(step, {
   onPreview, onRerun, onTrigger, onInputs, inputSpecOf, liveLogs, stageName, onDownload, openState = null,
 } = {}) {
@@ -872,7 +876,7 @@ export function StepRow(step, {
   // success / skipped collapse (normal state, keeps the overview compact).
   const decided = rememberedOpen(openState, `step:${step.id}`);
   const open = { value: decided === undefined
-    ? ['running', 'manual', 'failed', 'canceled'].includes(step.status)
+    ? ['running', 'waiting', 'manual', 'failed', 'canceled'].includes(step.status)
     : decided };
   // A panel that opened in front of the reader stays open until they close it: a step that finishes
   // used to snap its output shut on its own, moving everything below it while it was being read.
@@ -882,14 +886,14 @@ export function StepRow(step, {
   // A step with inputs: the form replaces the "trigger" button (triggering without values is rejected by the server)
   const inputSpec = typeof inputSpecOf === 'function' ? inputSpecOf(step) : null;
   const hasInputs = Array.isArray(inputSpec) && inputSpec.length > 0;
-  const awaitingInputs = hasInputs && step.status === 'manual';
-  const canTrigger = typeof onTrigger === 'function' && step.status === 'manual' && !hasInputs;
+  const awaitingInputs = hasInputs && isWaiting(step.status);
+  const canTrigger = typeof onTrigger === 'function' && isWaiting(step.status) && !hasInputs;
   const node = h('div.step', {
     'data-key': step.id,
     'data-stage': stageName || '',
     'data-step': step.name,
     class: `step${step.status === 'running' ? ' is-running' : ''}`
-      + `${step.status === 'manual' ? ' is-manual' : ''}${open.value ? ' is-open' : ''}`,
+      + `${isWaiting(step.status) ? ' is-manual' : ''}${open.value ? ' is-open' : ''}`,
   },
     h('div.step__icon', StatusIcon(step.status, { size: 14 })),
     // UI-P2-9: this used to be a div + click listener — no pointer cursor, not tabbable, no Enter/Space.

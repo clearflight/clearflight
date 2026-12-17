@@ -152,7 +152,7 @@ class TestGateNotPolluted(_Case):
     def test_trigger_on_finished_run_rejected(self):
         wf = load_workflow_file(write_workflow(GATE_WF, name="p2-gate"))
         rid = self._submit(wf, {})
-        self._wait_step(rid, "gate", "manual")
+        self._wait_step(rid, "gate", "waiting")
 
         self.engine.cancel(rid)
         self._finish(rid)
@@ -177,7 +177,7 @@ class TestGateNotPolluted(_Case):
         (defence in depth)."""
         wf = load_workflow_file(write_workflow(GATE_WF, name="p2-gate"))
         rid = self._submit(wf, {})
-        self._wait_step(rid, "gate", "manual")
+        self._wait_step(rid, "gate", "waiting")
 
         self.engine.cancel(rid)
         self._finish(rid)
@@ -185,8 +185,8 @@ class TestGateNotPolluted(_Case):
 
         # Clear the residue before rerunning: no historical release record counts
         self.engine.submit_rerun(wf, rid, "s", "gate")
-        self._wait_step(rid, "gate", "manual")
-        self.assertEqual((repos().runs.get(rid) or {}).get("status"), "running")
+        self._wait_step(rid, "gate", "waiting")
+        self.assertEqual((repos().runs.get(rid) or {}).get("status"), "waiting")
 
         self.engine.cancel(rid)
         self._finish(rid)
@@ -219,7 +219,7 @@ class TestRerunCancel(_Case):
         self.assertEqual(statuses["slow"], "canceled")
         # Treating the downstream as skipped ("upstream did not succeed") is also terminal; it
         # must **not** stay pending
-        self.assertNotIn(statuses.get("after"), ("pending", "running", "manual"),
+        self.assertNotIn(statuses.get("after"), ("pending", "running", "waiting"),
                          f"after a canceled rerun a step must be terminal, actual: {statuses}")
         # Progress accounting: it must not read "0/2 to run"
         prog = repos().steps.progress_by_runs([rid]).get(rid) or {}
@@ -238,7 +238,7 @@ class TestRerunCancel(_Case):
 
         statuses = {s["name"]: s["status"] for s in repos().steps.list_by_run(rid)}
         for name, st in statuses.items():
-            self.assertNotIn(st, ("pending", "running", "manual"),
+            self.assertNotIn(st, ("pending", "running", "waiting"),
                              f"step {name} is stuck in {st} (should have settled), "
                              f"actual: {statuses}")
 
@@ -252,7 +252,7 @@ class TestReapStale(_Case):
         else."""
         wf = load_workflow_file(write_workflow(GATE_WF, name="p2-manual"))
         rid = self._submit(wf, {})
-        self._wait_step(rid, "gate", "manual")
+        self._wait_step(rid, "gate", "waiting")
 
         cutoff = datetime.now().astimezone().isoformat()
         repos().runs.reap_stale(cutoff)
@@ -371,14 +371,14 @@ class TestInputs(_Case):
         log."""
         wf = load_workflow_file(write_workflow(INPUT_WF, name="p2-inputs"))
         rid = self._submit(wf, {})
-        self._wait_step(rid, "approve", "manual")
+        self._wait_step(rid, "approve", "waiting")
         self.engine.submit_inputs(rid, "s", "approve", {"reason": "first"})
         self._finish(rid, timeout=30)
         self.assertEqual(repos().contexts.inputs_by_step(rid, "s", "approve"),
                          {"reason": "first"})
 
         self.engine.submit_rerun(wf, rid, "s", "approve")
-        self._wait_step(rid, "approve", "manual")
+        self._wait_step(rid, "approve", "waiting")
         logs = self._logs(rid)
         self.assertIn("prefilled values from the last submission", logs,
                       f"the prefill left no trace, logs: {logs}")
@@ -393,7 +393,7 @@ class TestInputs(_Case):
         would pollute the prefill of the next rerun."""
         wf = load_workflow_file(write_workflow(INPUT_WF, name="p2-inputs"))
         rid = self._submit(wf, {})
-        self._wait_step(rid, "approve", "manual")
+        self._wait_step(rid, "approve", "waiting")
         self.engine.submit_inputs(rid, "s", "approve", {"reason": "first"})
         self._wait_step(rid, "approve", "success")
         self.assertTrue(self.engine.is_active(rid),

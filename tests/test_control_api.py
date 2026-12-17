@@ -447,9 +447,9 @@ class TestControlApi(unittest.TestCase):
         rid = r.json()["id"]
         self.addCleanup(lambda: repos().runs.delete(rid))
 
-        wait_until(lambda: any(row["name"] == "sign-off" and row["status"] == "manual"
+        wait_until(lambda: any(row["name"] == "sign-off" and row["status"] == "waiting"
                                for row in repos().steps.list_by_run(rid)), timeout=20)
-        self.assertEqual((repos().runs.get(rid) or {}).get("status"), "running")
+        self.assertEqual((repos().runs.get(rid) or {}).get("status"), "waiting")
 
 
 if __name__ == "__main__":

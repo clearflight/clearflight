@@ -216,7 +216,7 @@ class ReleaseService:
     def stats(self) -> Dict[str, Any]:
         counts = self.repos.releases.status_counts(self.application_id)
         total = sum(counts.values())
-        active = counts.get("pending", 0) + counts.get("running", 0)
+        active = counts.get("pending", 0) + counts.get("running", 0) + counts.get("waiting", 0)
         return {
             "counts": counts,
             "active": active,

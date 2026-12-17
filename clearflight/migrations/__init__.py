@@ -26,7 +26,8 @@ from ..core.config import Settings
 
 from . import (m0001_initial, m0002_attempt_clock, m0003_artifact_label, m0004_release_tags,
                m0005_component_templates, m0006_ledger_templates, m0007_user_credentials,
-               m0008_bootstrap_gate, m0009_component_build_file, m0010_scm_credential_rename)
+               m0008_bootstrap_gate, m0009_component_build_file, m0010_scm_credential_rename,
+               m0011_waiting_status)
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard
     from ..core.db import Connection
@@ -68,6 +69,9 @@ MIGRATIONS: List[Migration] = [
     Migration(m0010_scm_credential_rename.VERSION, m0010_scm_credential_rename.NAME,
               _sha(m0010_scm_credential_rename.CHECKSUM_SOURCE),
               m0010_scm_credential_rename.upgrade),
+    Migration(m0011_waiting_status.VERSION, m0011_waiting_status.NAME,
+              _sha(m0011_waiting_status.CHECKSUM_SOURCE),
+              m0011_waiting_status.upgrade),
 ]
 
 LATEST_VERSION = max(m.version for m in MIGRATIONS)

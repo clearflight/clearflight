@@ -475,7 +475,7 @@ class TestStepLevelReports(unittest.TestCase):
                 # the drive thread writes the report when `build` collects its artifact,
                 # and creates the `approve` step row a beat later -- triggering inside
                 # that window races the engine and loses on a loaded machine.
-                parked = any(s["name"] == "approve" and s["status"] == "manual"
+                parked = any(s["name"] == "approve" and s["status"] == "waiting"
                              for s in repos().steps.list_by_run(run_id))
                 if rows and parked:
                     break

@@ -118,7 +118,7 @@ class _Base(unittest.TestCase):
         return rid
 
     def _wait_manual(self, rid: str, step: str = "sign-off") -> None:
-        wait_until(lambda: any(row["name"] == step and row["status"] == "manual"
+        wait_until(lambda: any(row["name"] == step and row["status"] == "waiting"
                                for row in repos().steps.list_by_run(rid)), timeout=15)
 
     def _rerun(self, rid: str, who: dict, stage: str = "uat", step: str = "sign-off"):

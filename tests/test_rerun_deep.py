@@ -300,7 +300,7 @@ class TestStageStepConsistency(_Case):
         wf = load_workflow_file(write_workflow(INPUT_WF, name="rr-inputs"))
         rid = self.engine.submit(wf)
         self._runs.append(rid)
-        wait_until(lambda: self._step_status(rid, "approve") == "manual", timeout=15)
+        wait_until(lambda: self._step_status(rid, "approve") == "waiting", timeout=15)
 
         self.engine.submit_inputs(rid, "s", "approve", {"reason": "first"})
         wait_until(lambda: not self.engine.is_active(rid), timeout=25)
@@ -308,7 +308,7 @@ class TestStageStepConsistency(_Case):
                          {"reason": "first"})
 
         self.engine.submit_rerun(wf, rid, "s", "approve")
-        wait_until(lambda: self._step_status(rid, "approve") == "manual", timeout=20)
+        wait_until(lambda: self._step_status(rid, "approve") == "waiting", timeout=20)
         self.assertEqual(self._step_status(rid, "after"), "pending",
                          "the downstream should be reset and wait for the upstream approval")
 

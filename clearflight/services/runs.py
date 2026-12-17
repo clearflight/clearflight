@@ -459,11 +459,12 @@ class RunService:
         counts = self.repos.runs.status_counts(self.application_id)
         return {
             "counts": counts,
-            "active": counts.get("pending", 0) + counts.get("running", 0),
+            "active": counts.get("pending", 0) + counts.get("running", 0) + counts.get("waiting", 0),
             "total": sum(counts.values()),
             "success_rate": round(
                 counts.get("success", 0) / max(sum(counts.values()) - counts.get("running", 0)
-                                               - counts.get("pending", 0), 1) * 100, 1),
+                                               - counts.get("pending", 0)
+                                               - counts.get("waiting", 0), 1) * 100, 1),
         }
 
     # ------------------------------------------------------------ control
@@ -553,7 +554,7 @@ class RunService:
         """Common validation before a rerun; returns (run, workflow, params, downstream)."""
         run_id = safe_run_id(run_id)
         run = self._require_run(run_id)
-        if run["status"] in ("pending", "running"):
+        if run["status"] in ("pending", "running", "waiting"):
             raise Conflict("The run is executing; it can be rerun after it finishes")
         # A rerun uses "the definition as it was then": the source directory may already have
         # synced to a new rev / been edited
@@ -585,7 +586,7 @@ class RunService:
     def delete(self, run_id: str, actor: str = "", request_id: str = "") -> Dict[str, Any]:
         run_id = safe_run_id(run_id)
         run = self._require_run(run_id)
-        if run["status"] in ("pending", "running"):
+        if run["status"] in ("pending", "running", "waiting"):
             raise Conflict("The run is in progress, cancel it first")
         # The run is the source of truth for release status: freeze the terminal state into the
         # ledger snapshot before deleting, otherwise releases.status would stay pending forever
