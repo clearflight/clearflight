@@ -19,8 +19,9 @@ most one layer and returns. This class just calls it, for every run that still h
 
 Three responsibilities, in the order they run on each tick:
 
-1. **Expire gates** -- a parked step past its `gate_deadline` becomes `timed_out`. Detecting it
-   is a scan, not a polling thread per gate.
+1. **Expire gates** -- a parked step past its `gate_deadline` records the timeout and keeps
+   waiting (the deadline is cleared so the scan stops matching it). Detecting it is a scan,
+   not a polling thread per gate.
 2. **Recover orphans** (every ~30s) -- runs whose owner is gone go back to runnable. This is
    what makes a crash survivable instead of terminal.
 3. **Dispatch** -- claim the lease, then advance. A run somebody else owns is skipped, not

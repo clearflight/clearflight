@@ -221,8 +221,10 @@ Points to know:
 
 ### State machine
 
-`pending → running → success | failed | skipped | canceled | timed_out`
+`pending → running → waiting → running → success | failed | skipped | canceled | timed_out`
 
+- `waiting`: a step/stage/run is parked on a manual approval or input gate; `CLEARFLIGHT_MANUAL_GATE_TIMEOUT`
+  records the timeout message and clears the deadline but keeps it `waiting`, so a late approval still works
 - `timed_out`: the workflow-level `timeout` expired and the run was terminated (distinct from a user
   `canceled`)
 

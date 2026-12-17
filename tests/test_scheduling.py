@@ -120,13 +120,21 @@ class TestGateDeadlineIsAScan(unittest.TestCase):
 
         # Nothing drives this run except the scheduler's tick, so an expiry that happens at all
         # proves it was the scan and not a thread sitting on the gate.
-        wait_until(lambda: _step_status(rid, "gate") == "timed_out", timeout=20)
-        wait_until(lambda: repos().runs.get(rid)["status"] not in ("pending", "running", "waiting"),
-                   timeout=20)
+        def gate_row():
+            return _steps(rid).get("gate") or {}
+
+        wait_until(lambda: "timed out" in (gate_row().get("message") or ""), timeout=20)
         row = repos().runs.get(rid)
-        self.assertIn(row["status"], ("failed", "timed_out"),
-                      f"an abandoned gate left the run {row['status']}")
+        self.assertEqual(row["status"], "waiting",
+                         f"a timed-out gate must keep the run waiting, got {row['status']}")
+        step = gate_row()
+        self.assertEqual(step["status"], "waiting")
+        self.assertEqual(step["gate_deadline"], "")
         self.assertEqual(engine._active_layers, {})
+
+        # A late approval still releases the timed-out gate.
+        self.assertTrue(engine.trigger_step(rid, "build", "gate"))
+        wait_until(lambda: repos().runs.get(rid)["status"] == "success", timeout=20)
 
 
 class TestLease(unittest.TestCase):

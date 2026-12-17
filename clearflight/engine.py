@@ -1347,10 +1347,12 @@ class Engine:
                 self._ctx_seq[run_id] = self.repos.contexts.max_seq(run_id) + 1
 
     def _expire_gates_for(self, run_id: str) -> None:
-        """Turn this run's expired approval gates into `timed_out`.
+        """Record this run's expired approval gates without ending the wait.
 
         A scan rather than a timer per gate: the deadline is a column, so "has it expired" is a
         question anyone can ask at any time -- including a process that did not create the gate.
+        The step stays `waiting` (the deadline is cleared and the timeout logged), so stage, run
+        and release remain `waiting` and a late approval can still continue the release.
         """
         timeout = self.settings.manual_gate_timeout or 0
         try:

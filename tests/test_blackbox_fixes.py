@@ -10,7 +10,7 @@ engine, where a case needs a real running process). Each test names the BB id it
 | BB-03 | `workflow_path` runs another application's pipeline |
 | BB-04 | Any application admin can trigger the platform-wide cleanup |
 | BB-05 | A run created with `backend` cannot be canceled |
-| BB-06 | An unanswered approval gate never ends |
+| BB-06 | An unanswered approval gate times out but keeps waiting, never failing the run |
 | BB-07 | No security response headers |
 | BB-08 | CORS preflight rejected with 401 |
 | BB-09 | Non-members can read an application's role list |
@@ -254,7 +254,7 @@ stages:
 class TestApprovalGateTimeout(_Base):
     """BB-06."""
 
-    def test_unanswered_gate_ends_the_run(self):
+    def test_unanswered_gate_times_out_but_keeps_waiting(self):
         write_workflow(GATE_WF, name="bb-gate")
         old = SETTINGS.manual_gate_timeout
         SETTINGS.manual_gate_timeout = 1
@@ -265,12 +265,21 @@ class TestApprovalGateTimeout(_Base):
         rid = engine.submit(wf, {}, application_id="default")
         self.addCleanup(lambda: repos().runs.delete(rid))
 
-        wait_until(lambda: not engine.is_active(rid), timeout=20)
+        def approve_row():
+            return next((s for s in repos().steps.list_by_run(rid)
+                         if s["name"] == "approve"), {})
+
+        wait_until(lambda: "timed out" in (approve_row().get("message") or ""), timeout=20)
         row = repos().runs.get(rid)
-        self.assertIn(row["status"], ("failed", "timed_out"),
-                      f"an abandoned gate left the run {row['status']}")
-        steps = {s["name"]: s for s in repos().steps.list_by_run(rid)}
-        self.assertEqual(steps["approve"]["status"], "timed_out")
+        self.assertEqual(row["status"], "waiting",
+                         f"a timed-out gate must keep the run waiting, got {row['status']}")
+        step = approve_row()
+        self.assertEqual(step["status"], "waiting")
+        self.assertEqual(step["gate_deadline"], "")
+
+        # The timeout did not close the gate: a late approval still finishes the release.
+        self.assertTrue(engine.trigger_step(rid, "s", "approve"))
+        wait_until(lambda: repos().runs.get(rid)["status"] == "success", timeout=20)
 
 
 class TestSecurityHeaders(_Base):

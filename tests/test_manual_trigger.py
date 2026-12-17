@@ -94,7 +94,7 @@ class TestManualGateEngine(unittest.TestCase):
         run_id = engine.submit(wf)
 
         # gate goes to manual (blocked), run is still active
-        wait_until(lambda: _status(run_id, "gate") == "manual", timeout=20)
+        wait_until(lambda: _status(run_id, "gate") == "waiting", timeout=20)
         self.assertTrue(engine.is_active(run_id))
         # after has not run yet (gate not released)
         self.assertNotEqual(_status(run_id, "after"), "success")
@@ -114,7 +114,7 @@ class TestManualGateEngine(unittest.TestCase):
         wf = load_workflow_file(write_workflow(MANUAL_WF, name="mt-cleanup"))
         engine = Engine(settings=SETTINGS, repos=repos())
         run_id = engine.submit(wf)
-        wait_until(lambda: _status(run_id, "gate") == "manual", timeout=20)
+        wait_until(lambda: _status(run_id, "gate") == "waiting", timeout=20)
         engine.trigger_step(run_id, "build", "gate")
         wait_until(lambda: not engine.is_active(run_id), timeout=30)
         # The gate state itself now lives in `step_runs` (approved_at / gate_deadline), so what
@@ -141,7 +141,7 @@ class TestManualGateEngine(unittest.TestCase):
         engine = Engine(settings=SETTINGS, repos=repos())
         run_id = engine.submit(wf)
 
-        wait_until(lambda: _status(run_id, "first") == "manual", timeout=20)
+        wait_until(lambda: _status(run_id, "first") == "waiting", timeout=20)
         self.assertNotEqual(_status(run_id, "auto-step"), "success")
         engine.trigger_step(run_id, "build", "first")
         # auto-step overrides the workflow trigger: after `first` is released the run finishes
@@ -161,7 +161,7 @@ class TestManualGateApi(unittest.TestCase):
             self.assertEqual(r.status_code, 201, r.text)
             run_id = r.json()["id"]
 
-            wait_until(lambda: _status(run_id, "gate") == "manual", timeout=20)
+            wait_until(lambda: _status(run_id, "gate") == "waiting", timeout=20)
 
             # Triggering a step that does not exist -> 404
             r404 = client.post(f"/api/v1/runs/{run_id}/steps/build/nope/trigger")
@@ -173,7 +173,7 @@ class TestManualGateApi(unittest.TestCase):
             self.assertTrue(r2.json()["triggered"])
 
             wait_until(lambda: repos().runs.get(run_id)["status"]
-                       not in ("pending", "running"), timeout=30)
+                       not in ("pending", "running", "waiting"), timeout=30)
             self.assertEqual(_status(run_id, "gate"), "success")
             self.assertEqual(_status(run_id, "after"), "success")
 

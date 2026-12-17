@@ -688,10 +688,16 @@ class StepRepository:
         return [self._map(r) for r in rows]
 
     def unpark_expired(self, step_id: str, message: str) -> bool:
-        """Turn an expired gate into `timed_out`, atomically (the user may approve first)."""
+        """Record an expired gate's timeout while keeping it `waiting`.
+
+        A timeout is not a verdict on the release: the deadline is cleared (so the expiry scan
+        stops matching this row) and the message records why, but the step stays `waiting` so
+        the stage, run and release keep their waiting status and a late approval or input
+        submission can still release it.
+        """
         with self.pool.transaction() as conn:
             cur = conn.execute(
-                "UPDATE step_runs SET status='timed_out', message=%s, gate_deadline=''"
+                "UPDATE step_runs SET status='waiting', message=%s, gate_deadline=''"
                 " WHERE id=%s AND status IN ('manual','waiting')"
                 " AND gate_deadline != '' AND gate_deadline < %s",
                 (message, step_id, _now()))
