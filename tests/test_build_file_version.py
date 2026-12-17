@@ -236,6 +236,8 @@ class TestReadFileVersion(unittest.TestCase):
         cls.repo, cls.branch = _make_repo({
             "package.json": json.dumps({"name": "x", "version": "1.2.3"}),
             "pom.xml": "<project><version>4.5.6</version></project>",
+            "snap/pom.xml": "<project><version>2.0.0-SNAPSHOT</version></project>",
+            "lower/pom.xml": "<project><version>3.1.0-snapshot</version></project>",
         })
 
     @classmethod
@@ -252,6 +254,16 @@ class TestReadFileVersion(unittest.TestCase):
         res = read_file_version(str(self.repo), self.branch, "pom.xml")
         self.assertTrue(res["ok"], res)
         self.assertEqual(res["version"], "4.5.6")
+
+    def test_snapshot_suffix_is_trimmed(self):
+        res = read_file_version(str(self.repo), self.branch, "snap/pom.xml")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["version"], "2.0.0")
+
+    def test_snapshot_suffix_trimmed_case_insensitively(self):
+        res = read_file_version(str(self.repo), self.branch, "lower/pom.xml")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["version"], "3.1.0")
 
     def test_missing_file(self):
         res = read_file_version(str(self.repo), self.branch, "nope.json")

@@ -418,6 +418,20 @@ def _msbuild_version(content: str) -> str:
     return ""
 
 
+def strip_snapshot(version: str) -> str:
+    """Drop a Maven-style `-SNAPSHOT` suffix from a version read for the release prefill.
+
+    `1.2.3-SNAPSHOT` -> `1.2.3`; case-insensitive and tolerant of `.` / `_` separators. A
+    version that is nothing but SNAPSHOT is returned unchanged so the caller reports
+    `no_version` instead of prefilling an empty box.
+    """
+    v = (version or "").strip()
+    match = re.match(r"^(.*?)[-_.]?snapshot$", v, re.IGNORECASE)
+    if match and match.group(1).strip():
+        return match.group(1).strip()
+    return v
+
+
 def read_file_version(repo: str, branch: str, path: str,
                       timeout: float = READ_FILE_TIMEOUT,
                       extra_env: Optional[Dict[str, str]] = None,
@@ -499,7 +513,7 @@ def read_file_version(repo: str, branch: str, path: str,
             return result
         with open(target, "rb") as fh:
             raw = fh.read(MAX_BUILD_FILE_BYTES + 1)
-        version = parse_version(path, raw.decode("utf-8", errors="replace"))
+        version = strip_snapshot(parse_version(path, raw.decode("utf-8", errors="replace")))
         if not version:
             result["error"] = "no_version"
             return result
