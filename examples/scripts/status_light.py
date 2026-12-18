@@ -1,13 +1,13 @@
 """Example clearflight_python_script step.
 
-Copy this file into the git repository named by `script_repo` in
-examples/workflow-features.yml, under `scripts/status_light.py`, and call it from a step:
+Copy this file into the reviewed script repository configured as `modules.python_script.repo`
+in config.yaml, under `scripts/status_light.py`, and call it from a step (workflows do not pass
+the repository URL):
 
     - name: write-report
       module: clearflight_python_script
       register: report_light
       args:
-        repo: https://git.example.com/ci/tools.git
         ref: <full commit sha>              # tags/branches need allow_unpinned: true
         script: scripts/status_light.py
         context: require                    # fail rather than run without the SDK

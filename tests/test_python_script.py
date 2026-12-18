@@ -156,14 +156,16 @@ class PythonScriptTest(unittest.TestCase):
 
     # ---------------------------------------------------------------- helpers
 
-    def _call(self, **args) -> tuple[dict, int]:
+    def _call(self, _env=None, **args) -> tuple[dict, int]:
         """Run the module the way a backend does: JSON args on stdin, JSON result on stdout."""
         payload = json.dumps({"ANSIBLE_MODULE_ARGS": args})
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "CLEARFLIGHT_WORKSPACE": str(self.ws),
             "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS": "file",
+            "CLEARFLIGHT_PY_SCRIPT_REPO": self.repo_url,
         }
+        env.update(_env or {})
         proc = subprocess.run([sys.executable, str(MODULE)], input=payload, capture_output=True,
                               text=True, env=env, timeout=180)
         lines = [ln for ln in (proc.stdout or "").splitlines() if ln.strip().startswith("{")]
@@ -185,7 +187,9 @@ class PythonScriptTest(unittest.TestCase):
         return data
 
     def _base(self, **over) -> dict:
-        args = {"repo": self.repo_url, "ref": self.second, "script": "scripts/hello.py"}
+        # The repository URL is not a step option any more: it comes from the environment
+        # (config.yaml modules.python_script.repo, forwarded by the backend).
+        args = {"ref": self.second, "script": "scripts/hello.py"}
         args.update(over)
         return args
 
@@ -334,48 +338,57 @@ class PythonScriptTest(unittest.TestCase):
         payload = json.dumps({"ANSIBLE_MODULE_ARGS": self._base()})
         proc = subprocess.run([sys.executable, str(MODULE)], input=payload, capture_output=True,
                               text=True, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                                              "CLEARFLIGHT_WORKSPACE": str(self.ws)}, timeout=60)
+                                              "CLEARFLIGHT_WORKSPACE": str(self.ws),
+                                              "CLEARFLIGHT_PY_SCRIPT_REPO": self.repo_url},
+                              timeout=60)
         data = json.loads(proc.stdout.strip().splitlines()[-1])
         self.assertTrue(data["failed"])
         self.assertIn("no repository host is allowed", data["msg"])
         self.assertIn("CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS", data["msg"])
 
+    def test_no_configured_repo_denies_everything(self):
+        """The repository URL lives in config.yaml; without it nothing can run."""
+        data, rc = self._call(_env={"CLEARFLIGHT_PY_SCRIPT_REPO": ""}, **self._base())
+        self.assertNotEqual(rc, 0)
+        self.assertIn("no script repository is configured", data["msg"])
+        self.assertIn("modules.python_script.repo", data["msg"])
+
+    def test_a_step_cannot_choose_its_own_repo(self):
+        """The review gate: a workflow passing `repo` is refused instead of fetching arbitrary code."""
+        data = self._fails("repo is configured centrally", **self._base(repo=self.repo_url))
+        self.assertIn("remove the repo argument", data["msg"])
+
     def test_host_outside_the_allowlist_is_denied(self):
-        payload = json.dumps({"ANSIBLE_MODULE_ARGS": self._base(
-            repo="https://git.example.com/team/tool.git")})
-        proc = subprocess.run([sys.executable, str(MODULE)], input=payload, capture_output=True,
-                              text=True, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                                              "CLEARFLIGHT_WORKSPACE": str(self.ws),
-                                              "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS": "git.corp.com"},
-                              timeout=60)
-        data = json.loads(proc.stdout.strip().splitlines()[-1])
+        data, rc = self._call(
+            _env={"CLEARFLIGHT_PY_SCRIPT_REPO": "https://git.example.com/team/tool.git",
+                  "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS": "git.corp.com"},
+            **self._base())
+        self.assertNotEqual(rc, 0)
         self.assertIn("not in CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS", data["msg"])
 
     def test_file_scheme_needs_the_explicit_token(self):
-        payload = json.dumps({"ANSIBLE_MODULE_ARGS": self._base()})
-        proc = subprocess.run([sys.executable, str(MODULE)], input=payload, capture_output=True,
-                              text=True, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                                              "CLEARFLIGHT_WORKSPACE": str(self.ws),
-                                              "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS": "git.corp.com"},
-                              timeout=60)
-        data = json.loads(proc.stdout.strip().splitlines()[-1])
+        data, rc = self._call(_env={"CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS": "git.corp.com"},
+                              **self._base())
+        self.assertNotEqual(rc, 0)
         self.assertIn("file:// repositories are disabled", data["msg"])
 
     def test_credentials_in_the_url_are_rejected(self):
         self._fails("must not embed credentials",
-                    **self._base(repo="https://user:tok@git.corp.com/t/tool.git"))
+                    _env={"CLEARFLIGHT_PY_SCRIPT_REPO": "https://user:tok@git.corp.com/t/tool.git"},
+                    **self._base())
 
     def test_non_http_schemes_are_rejected(self):
         for url, hint in (("git@git.corp.com:t/tool.git", "absolute URL"),
                           ("ssh://git.corp.com/t/tool.git", "unsupported URL scheme"),
                           ("ext::sh", "absolute URL")):
             with self.subTest(url=url):
-                data, rc = self._call(**self._base(repo=url))
+                data, rc = self._call(_env={"CLEARFLIGHT_PY_SCRIPT_REPO": url}, **self._base())
                 self.assertNotEqual(rc, 0)
                 self.assertIn(hint, data["msg"])
 
     def test_repo_starting_with_a_dash_is_rejected(self):
-        self._fails("leading '-'", **self._base(repo="--upload-pack=id"))
+        self._fails("leading '-'", _env={"CLEARFLIGHT_PY_SCRIPT_REPO": "--upload-pack=id"},
+                    **self._base())
 
     def test_branch_needs_allow_unpinned(self):
         self._fails("is not a commit sha", **self._base(ref="main"))
@@ -418,6 +431,7 @@ class PythonScriptTest(unittest.TestCase):
                               env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                                    "CLEARFLIGHT_WORKSPACE": str(self.ws),
                                    "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS": "file",
+                                   "CLEARFLIGHT_PY_SCRIPT_REPO": self.repo_url,
                                    "STEP_SECRET": "s3cr3t-injected-by-a-credential"})
         data = json.loads(proc.stdout.strip().splitlines()[-1])
         self.assertEqual(data["rc"], 0, data.get("msg"))
@@ -575,6 +589,21 @@ class TestPolicyPlumbing(unittest.TestCase):
         env = _sandbox_env({})
         self.assertNotIn("CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS", env)
 
+    def test_configured_repo_is_forwarded_to_the_module_environment(self):
+        from clearflight.backend_local import _sandbox_env
+
+        self.settings.py_script_repo = "https://git.corp.com/ci/reviewed-scripts.git"
+        env = _sandbox_env({})
+        self.assertEqual(env.get("CLEARFLIGHT_PY_SCRIPT_REPO"),
+                         "https://git.corp.com/ci/reviewed-scripts.git")
+
+    def test_empty_repo_setting_is_not_forwarded(self):
+        from clearflight.backend_local import _sandbox_env
+
+        self.settings.py_script_repo = ""
+        env = _sandbox_env({})
+        self.assertNotIn("CLEARFLIGHT_PY_SCRIPT_REPO", env)
+
     def test_host_patterns(self):
         import importlib.util
 
@@ -651,11 +680,13 @@ class TestWorkflowStep(unittest.TestCase):
         self._saved_settings = get_settings()
         set_settings(SETTINGS)
         self._saved_hosts = SETTINGS.py_script_allowed_hosts
+        self._saved_repo = SETTINGS.py_script_repo
         # tests/_harness points CLEARFLIGHT_MODULE_DIRS at an empty scratch directory; this case needs the
         # real one, otherwise the engine reports "unknown module" instead of exercising the file
         self._saved_dirs = list(SETTINGS.module_dirs)
         SETTINGS.module_dirs = [ROOT / "modules", *self._saved_dirs]
         SETTINGS.py_script_allowed_hosts = "file"
+        SETTINGS.py_script_repo = self.url
         from clearflight import modules as modules_mod
         modules_mod.service(refresh=True)
         self.addCleanup(self._restore, SETTINGS)
@@ -665,6 +696,7 @@ class TestWorkflowStep(unittest.TestCase):
         from clearflight import modules as modules_mod
 
         settings.py_script_allowed_hosts = self._saved_hosts
+        settings.py_script_repo = self._saved_repo
         settings.module_dirs = self._saved_dirs
         modules_mod.service(refresh=True)
         set_settings(self._saved_settings)
@@ -684,7 +716,6 @@ stages:
       - name: script
         module: clearflight_python_script
         args:
-          repo: "{self.url}"
           ref: "{self.sha}"
           script: scripts/hello.py
           args: ["from-step"]
@@ -742,7 +773,6 @@ stages:
         register: built
         credentials: ["{cred_name}"]
         args:
-          repo: "{self.url}"
           ref: "{self.sha}"
           script: scripts/ctx.py
       - name: use
@@ -816,7 +846,6 @@ stages:
         module: clearflight_python_script
         register: fetched
         args:
-          repo: "{self.url}"
           ref: "{self.sha}"
           script: scripts/fetch_artifact.py
 """
@@ -864,7 +893,6 @@ stages:
       - name: no-spawn
         module: clearflight_python_script
         args:
-          repo: "{self.url}"
           ref: "{self.sha}"
           script: scripts/subproc_guard.py
           allow_subprocess: false

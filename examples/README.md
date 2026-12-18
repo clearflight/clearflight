@@ -129,10 +129,13 @@ application credential; the same name may not appear under both keys.
 
 ## Python script steps and the SDK
 
-`clearflight_python_script` runs one `.py` file from a git repository pinned to a full commit sha.
-The step declares `args: {repo, ref, script, ...}`; see `examples/workflow-features.yml` (`report`
-stage) and the full script at `examples/scripts/status_light.py`. Hosts must be listed in
-`modules.python_script.allowed_hosts` (empty = nothing allowed; `file` allows `file://`).
+`clearflight_python_script` runs one `.py` file from the centrally configured reviewed git
+repository (`modules.python_script.repo` in `config.yaml` / `CLEARFLIGHT_PY_SCRIPT_REPO`), pinned
+to a full commit sha. The step declares `args: {ref, script, ...}` — `repo` is refused in a step,
+so every script goes through the one reviewed repository. See `examples/workflow-features.yml`
+(`report` stage) and the full script at `examples/scripts/status_light.py`. The repository host
+must also be listed in `modules.python_script.allowed_hosts` (empty = nothing allowed; `file`
+allows `file://`).
 
 Inside the script, `import clearflight` is a read-only snapshot installed by the launcher:
 

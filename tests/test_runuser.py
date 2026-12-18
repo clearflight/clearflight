@@ -495,6 +495,7 @@ class TestRunUser(unittest.TestCase):
             os.chown(dirpath, uid, gid)
             for name in [*dirnames, *filenames]:
                 os.chown(os.path.join(dirpath, name), uid, gid)
+        s.py_script_repo = f"file://{repo}"
 
         from clearflight.core.config import get_settings, set_settings
         saved = get_settings()
@@ -507,7 +508,6 @@ class TestRunUser(unittest.TestCase):
                 "name": "script",
                 "module": "clearflight_python_script",
                 "args": {
-                    "repo": f"file://{repo}",
                     "ref": sha,
                     "script": "scripts/whoami.py",
                     # The test host's unprivileged account has no CAP_SYS_ADMIN and cannot

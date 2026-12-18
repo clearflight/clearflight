@@ -183,6 +183,9 @@ def _sandbox_env(extra: Optional[Dict[str, Any]] = None,
     policy = str(getattr(get_settings(), "py_script_allowed_hosts", "") or "")
     if policy:
         env["CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS"] = policy
+    repo = str(getattr(get_settings(), "py_script_repo", "") or "")
+    if repo:
+        env["CLEARFLIGHT_PY_SCRIPT_REPO"] = repo
     # `extra` is merged after the strip, so the reserved namespace has to be checked again:
     # this is the only place that sees the final environment the child will get.
     return guard_injection(env, "local backend")

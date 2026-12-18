@@ -18,11 +18,14 @@
 # Placeholders that need your environment (everything else runs locally):
 #   - repo_url:           the project repository; the build steps assume scripts/build.py,
 #                         scripts/scan.py, tests/ and src/calc.py like the other examples.
-#   - script_repo/ref:    the git repository holding scripts/status_light.py (shipped at
-#                         examples/scripts/status_light.py). The module requires a full commit
-#                         sha and an allow-listed host (modules.python_script.allowed_hosts).
-#                         To try it locally, point repo at "file://{{ clearflight_home }}" and
-#                         ref at the commit sha you checked out (allow_hosts must contain "file").
+#   - script_ref:         the commit of scripts/status_light.py (shipped at
+#                         examples/scripts/status_light.py) inside the centrally configured
+#                         script repository (modules.python_script.repo in config.yaml). The
+#                         workflow no longer passes a repo URL — every Python script step
+#                         fetches from that one reviewed repository and needs a full commit sha;
+#                         its host must be in modules.python_script.allowed_hosts. To try it
+#                         locally, set repo to "file://<clearflight checkout>" in config.yaml
+#                         and put file in allowed_hosts.
 #   - notify webhook:     127.0.0.1:8899/clearflight; delivery failures are logged only.
 #   - clearflight_http_check needs outbound HTTP only for its default URL; here it probes a
 #     local server started by the preceding shell step, so no internet access is required.
@@ -131,8 +134,8 @@ vars:
   deploy_root: "{{ workspace }}/deploy"
   staging_dir: "{{ deploy_root }}/staging"
   prod_dir: "{{ deploy_root }}/prod"
-  # Python script source (full commit sha + allow-listed host, see the header):
-  script_repo: "https://git.example.com/ci/tools.git"
+  # Python script source (the repository URL is configured centrally in config.yaml under
+  # modules.python_script.repo; the workflow only names the commit):
   script_ref: "0000000000000000000000000000000000000000"
 
 # ---------------------------------------------------------------- environment variables
@@ -676,8 +679,9 @@ stages:
   # ===========================================================================
   # 9. report — clearflight_python_script + the SDK + clearflight.report.json
   # ===========================================================================
-  # The script is examples/scripts/status_light.py; copy it to your scripts repository and pin
-  # a real commit sha. Inside the step `import clearflight` is the SDK:
+  # The script is examples/scripts/status_light.py; add it to the reviewed script repository
+  # (modules.python_script.repo) and pin a real commit sha. Inside the step `import clearflight`
+  # is the SDK:
   #   vars / params / var(name, default)      workflow vars + run params
   #   env / run / workflow / stage / step     built-in metadata and descriptors
   #   steps[name] / results(name)             earlier step results (rc, stdout, outputs, status)
@@ -687,7 +691,8 @@ stages:
   #   artifacts / artifact_path(name)         named artifacts / restore one into the workspace
   #   set_output(k, v) / set_outputs(**kw)    -> {{ register.outputs.k }} downstream
   #   log(msg, level) / fail(msg, code) / artifact(path) / as_dict() / workspace / run_id
-  # The module options live under args: repo/ref/script (required), args, context,
+  # The module options live under args: ref/script (required; repo comes from config.yaml),
+  # args, context,
   # token_env, allow_unpinned, protect_system (default true), allow_network (default true),
   # allow_subprocess (default true; direct os.system/popen/exec/spawn/fork are always refused),
   # allow_native (default false), writable_paths, workdir, run_as, timeout, max_memory_mb,
@@ -702,7 +707,6 @@ stages:
         description: Python script reads the run context and writes clearflight.report.json
         register: report_light
         args:
-          repo: "{{ script_repo }}"
           ref: "{{ script_ref }}"
           script: scripts/status_light.py
           context: require

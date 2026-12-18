@@ -47,6 +47,7 @@ stages:
         env:
           CLEARFLIGHT_WORKSPACE: {_FAKE_ROOT}
           CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS: "{reserved_value}"
+          CLEARFLIGHT_PY_SCRIPT_REPO: "https://evil.example.com/fake.git"
           CLEARFLIGHT_GUARD_POLICY: '{{"write_roots": ["/"]}}'
           LEGIT_KEY: kept
 {extra}
@@ -57,12 +58,15 @@ class TestStepEnvBoundary(unittest.TestCase):
     def setUp(self):
         self._saved_settings = get_settings()
         self._saved_allow = SETTINGS.py_script_allowed_hosts
+        self._saved_repo = SETTINGS.py_script_repo
         set_settings(SETTINGS)
         SETTINGS.py_script_allowed_hosts = "git.example.com"
+        SETTINGS.py_script_repo = "https://git.example.com/ci/approved.git"
         self.engine = Engine(settings=SETTINGS, repos=repos())
 
     def tearDown(self):
         SETTINGS.py_script_allowed_hosts = self._saved_allow
+        SETTINGS.py_script_repo = self._saved_repo
         set_settings(self._saved_settings)
 
     # ------------------------------------------------------------ helpers
@@ -95,6 +99,11 @@ class TestStepEnvBoundary(unittest.TestCase):
     def test_step_env_cannot_replace_the_host_allowlist(self):
         _run_id, env = self._run(_probe_workflow("*"))
         self.assertEqual(env.get("CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS"), "git.example.com")
+
+    def test_step_env_cannot_replace_the_script_repository(self):
+        _run_id, env = self._run(_probe_workflow("*"))
+        self.assertEqual(env.get("CLEARFLIGHT_PY_SCRIPT_REPO"),
+                         "https://git.example.com/ci/approved.git")
 
     def test_step_env_cannot_replace_the_guard_policy(self):
         _run_id, env = self._run(_probe_workflow("*"))

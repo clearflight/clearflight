@@ -131,6 +131,13 @@ class Settings:
     py_script_allowed_hosts: str = field(default_factory=lambda: cf.as_str(
         "modules.python_script.allowed_hosts", "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS", ""))
 
+    # The one git repository every `clearflight_python_script` step fetches from (the review
+    # gate: users add scripts to this repository under normal code review, workflows only name
+    # `ref` + `script`). Empty means no script step can run. Handed to the module process as
+    # CLEARFLIGHT_PY_SCRIPT_REPO, like the allowlist above.
+    py_script_repo: str = field(default_factory=lambda: cf.as_str(
+        "modules.python_script.repo", "CLEARFLIGHT_PY_SCRIPT_REPO", ""))
+
     # Execution
     backend: str = field(default_factory=lambda: cf.as_str(
         "execution.backend", "CLEARFLIGHT_BACKEND", "auto").lower())

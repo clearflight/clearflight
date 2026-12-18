@@ -105,8 +105,10 @@ Python takes three. This module adds **custom logic** — the equivalent of a Gr
 script is not a black box, it can read this run's context and the credentials this step declares, and
 hand results to later steps.
 
-The script lives in a git repository; the workflow names `repo + ref + script`, and the module fetches,
-pins, executes, and records.
+The script lives in **one centrally configured git repository** (so users can contribute their own
+scripts through the repository's review process, and a workflow can never point at an unreviewed
+repository). The repository URL is set in `config.yaml` (`modules.python_script.repo`); the workflow
+only names `ref + script`, and the module fetches, pins, executes, and records.
 
 ```yaml
 - name: build-tag
@@ -114,7 +116,6 @@ pins, executes, and records.
   register: tag
   credentials: [registry]              # the script can read only what is declared here
   args:
-    repo: https://git.example.com/ci/tools.git
     ref: 4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39   # full commit sha
     script: scripts/tag.py
 - name: push
@@ -162,19 +163,23 @@ object. That is fine for a path, but convert deliberately — `str(path)` — wh
 The script's directory is **appended** to the end of `sys.path`: the repository can import its own
 modules but cannot shadow `clearflight`, `guard`, or the standard library with a same-named file.
 
-**Configure the allow-list first, or it refuses everything** (a deliberate default):
+**Configure the repository and allow-list first, or it refuses everything** (deliberate defaults):
 
 ```yaml
 modules:
   python_script:
-    allowed_hosts: "git.example.com, *.corp.com"
+    repo: "https://git.example.com/ci/approved-scripts.git"   # the one reviewed repository
+    allowed_hosts: "git.example.com, *.corp.com"              # its host must be allowed too
 ```
 
-Or `CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS=git.example.com`. Empty means no repository is allowed.
+Or `CLEARFLIGHT_PY_SCRIPT_REPO=...` / `CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS=git.example.com`. Empty
+`repo` means no script step can run; empty `allowed_hosts` means no repository host is allowed.
+Workflows cannot pass `repo` (a step that still does is refused with a clear message), so every
+script a pipeline runs must have been merged into this reviewed repository.
 
 | Argument | Meaning |
 |---|---|
-| `repo` / `ref` / `script` | Repository address / **full commit sha** (tags and branches need `allow_unpinned: true`) / the `.py` path inside the repository |
+| `ref` / `script` | **full commit sha** (tags and branches need `allow_unpinned: true`) / the `.py` path inside the configured repository (`repo` is not a workflow option) |
 | `args` | argv passed to the script (a list or a shell-style string) |
 | `context` | `auto` (default, inject when a context exists) / `require` (fail without one) / `off` (no SDK). Write `off` in quotes — `context: "off"`: YAML reads an unquoted `off` as the boolean `false` (the module maps it back, but quoting states the intent) |
 | `token_env` | The **environment variable name** holding a private-repo token, injected from a credential via the step's `env:`; do not hard-code it as `token` |

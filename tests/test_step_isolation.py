@@ -82,12 +82,13 @@ class TestStepIsolation(unittest.TestCase):
         os.chmod(self.ctx / "credentials.json", 0o600)
 
     def _call(self, script: str, _env=None, **over):
-        args = {"repo": self.url, "ref": self.sha, "script": script, "timeout": 120, **over}
+        args = {"ref": self.sha, "script": script, "timeout": 120, **over}
         payload = json.dumps({"ANSIBLE_MODULE_ARGS": args})
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "CLEARFLIGHT_WORKSPACE": str(self.ws),
             "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS": "file",
+            "CLEARFLIGHT_PY_SCRIPT_REPO": self.url,
             "CLEARFLIGHT_CONTEXT_DIR": str(self.ctx),
             "CLEARFLIGHT_CONTEXT_FILE": str(self.ctx / "context.json"),
             "CLEARFLIGHT_CREDENTIALS_FILE": str(self.ctx / "credentials.json"),

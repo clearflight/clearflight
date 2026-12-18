@@ -23,8 +23,12 @@ Threat model (read this before using it): the script is arbitrary third-party co
 question is not "is it safe" but "what can it reach when it is wrong or hostile". Four layers,
 each of which stands on its own:
 
-1. **Source allowlist** -- only ``http(s)`` URLs whose host is in ``CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS``.
-   Empty list means "nothing is allowed" (secure default). ``file://`` only when listed.
+1. **One reviewed repository + host allowlist** -- the repository URL is configured centrally
+   (``modules.python_script.repo`` in config.yaml / ``CLEARFLIGHT_PY_SCRIPT_REPO``) and a workflow
+   only names ``ref`` + ``script``: users add their own scripts to that repository through its
+   normal review process and cannot point a step at an unreviewed repository. The URL must still
+   be ``http(s)`` and its host must be in ``CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS``; an empty list
+   means "nothing is allowed" (secure default). ``file://`` only when listed.
 2. **Commit pinning** -- a full sha is required unless ``allow_unpinned: true``; after fetching,
    HEAD is compared with the requested sha, so a server that cannot serve it fails the step
    instead of quietly running the branch tip. The resolved sha is returned for replay.
@@ -81,9 +85,11 @@ DOCUMENTATION = """
 module: clearflight_python_script
 short_description: Run a Python script from a git repository as a programmable workflow step
 description:
-  - Clones only the requested ref of a git repository (shallow, no submodules, no hooks), then
-    runs one Python file from it in a separate process with resource limits, a read-only system,
-    and network and subprocess access (each switchable off per step).
+  - Clones only the requested ref of the centrally configured script repository (shallow, no
+    submodules, no hooks) - the repository URL lives in config.yaml
+    (modules.python_script.repo), not in the workflow, so all script code goes through one
+    reviewed repository - then runs one Python file from it in a separate process with resource
+    limits, a read-only system, and network and subprocess access (each switchable off per step).
   - The script can read the run context through C(import clearflight) - variables, launch parameters,
     earlier step results, manual-input values - and the credentials the step declares, and can
     publish outputs for later steps. Unlike C(shell), the script is part of the workflow rather
@@ -95,11 +101,6 @@ description:
     exactly which code executed.
 x-clearflight-context: true
 options:
-  repo:
-    description: Git URL of the repository. Only http(s) is accepted, and its host must be listed
-      in CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS. file:// works only when that list contains the token "file".
-    type: str
-    required: true
   ref:
     description: Full commit sha (40 or 64 hex, recommended), tag or branch name. Tags and
       branches require allow_unpinned=true because they can move.
@@ -245,12 +246,14 @@ author: clearflight
 """
 
 EXAMPLES = """
+# The repository URL is set once in config.yaml (modules.python_script.repo) and is deliberately
+# not an option here. Every step below names only ref + script inside that reviewed repository.
+
 # A script that behaves like a job: reads the run, uses a credential, publishes a result
 - name: build image tag
   module: clearflight_python_script
   credentials: [registry]
   args:
-    repo: https://git.example.com/ci/tools.git
     ref: 4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39
     script: scripts/tag.py
   # scripts/tag.py:
@@ -265,7 +268,6 @@ EXAMPLES = """
 - name: build report
   module: clearflight_python_script
   args:
-    repo: https://git.example.com/ci/tools.git
     ref: 4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39
     script: scripts/report.py
     args: ["--since", "{{ git_tag }}", "--out", report.json]
@@ -274,7 +276,6 @@ EXAMPLES = """
 - name: deploy check
   module: clearflight_python_script
   args:
-    repo: https://git.example.com/ci/tools.git
     ref: v1.4.0
     allow_unpinned: true
     script: scripts/deploy_check.py
@@ -286,7 +287,6 @@ EXAMPLES = """
 - name: sync
   module: clearflight_python_script
   args:
-    repo: https://git.example.com/ci/tools.git
     ref: 9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c
     script: scripts/sync.py
     workdir: workspace
@@ -296,7 +296,6 @@ EXAMPLES = """
 - name: offline checksum
   module: clearflight_python_script
   args:
-    repo: https://git.example.com/ci/tools.git
     ref: 9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c
     script: scripts/checksum.py
     allow_network: false
@@ -306,7 +305,6 @@ EXAMPLES = """
 - name: sign
   module: clearflight_python_script
   args:
-    repo: https://git.example.com/ci/tools.git
     ref: 9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c
     script: scripts/sign.py
   # sign.py: subprocess.run(["vendor/sign", "--in", "artifact.tar"], check=True)
@@ -442,6 +440,10 @@ except ImportError:  # pragma: no cover - only used when ansible is absent
 #: `modules.python_script.allowed_hosts` (config.yaml) or `CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS`.
 ALLOWED_HOSTS_ENV = "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS"
 
+#: The single reviewed repository every step fetches from. Injected from
+#: `modules.python_script.repo` (config.yaml) or `CLEARFLIGHT_PY_SCRIPT_REPO`; never a step option.
+REPO_ENV = "CLEARFLIGHT_PY_SCRIPT_REPO"
+
 #: Git only ever speaks http(s) from here; `file` is added explicitly when allowed.
 _BASE_PROTOCOLS = "https:http"
 
@@ -477,6 +479,21 @@ def _host_allowed(host: str, allowlist: List[str]) -> bool:
         elif host == pattern:
             return True
     return False
+
+
+def _configured_repo() -> str:
+    """The centrally configured script repository URL.
+
+    Deliberately not a module option: workflows only name `ref` + `script`, so a step cannot
+    point at an unreviewed repository. The service injects the value from config.yaml.
+    """
+    raw = (os.environ.get(REPO_ENV) or "").strip()
+    if not raw:
+        raise Denied(
+            "no script repository is configured: set modules.python_script.repo in config.yaml "
+            f"(or {REPO_ENV}) to the reviewed scripts repository; workflows only pass ref and "
+            "script")
+    return raw
 
 
 def _parse_repo(raw: str) -> Tuple[str, str, str]:
@@ -846,7 +863,7 @@ _PROTECTED_ENV = frozenset({
     "CLEARFLIGHT_CONTEXT_FILE", "CLEARFLIGHT_CONTEXT_DIR", "CLEARFLIGHT_CREDENTIALS_FILE",
     "CLEARFLIGHT_CREDENTIALS_FD", "CLEARFLIGHT_PROTECT_PATHS",
     "CLEARFLIGHT_ARTIFACT_CHANNEL", "CLEARFLIGHT_ARTIFACT_TOKEN",
-    "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS",
+    "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS", "CLEARFLIGHT_PY_SCRIPT_REPO",
     "CLEARFLIGHT_SECRET_KEY", "CLEARFLIGHT_AUTH_TOKEN", "CLEARFLIGHT_DATA_DIR",
 })
 
@@ -1344,7 +1361,9 @@ def _terminate(proc: subprocess.Popen) -> None:
 def main() -> None:
     module = AnsibleModule(
         argument_spec={
-            "repo": {"type": "str", "required": True},
+            # Kept in the spec only so a workflow still passing it gets our explanatory error
+            # instead of Ansible's generic "Unsupported parameters"; empty means the configured repo.
+            "repo": {"type": "str", "default": ""},
             "ref": {"type": "str", "required": True},
             "script": {"type": "str", "required": True},
             "args": {"type": "raw", "default": []},
@@ -1396,7 +1415,11 @@ def main() -> None:
     creds_fd: Optional[int] = None
     result_pipe: Optional[_ResultPipe] = None
     try:
-        url, scheme, _host = _parse_repo(str(p["repo"]))
+        if str(p.get("repo") or "").strip():
+            raise Denied(
+                "repo is configured centrally (modules.python_script.repo in config.yaml); "
+                "remove the repo argument from this step and pass only ref and script")
+        url, scheme, _host = _parse_repo(_configured_repo())
         result["repo"] = _redact_url(url)
         ref, ref_warns = _check_ref(str(p["ref"]), bool(p.get("allow_unpinned")))
         warnings.extend(ref_warns)

@@ -56,6 +56,13 @@ modules:
     # the network. In production drop `file` and name concrete git hosts (e.g. git.example.com).
     allowed_hosts: "file"   # e.g. git.example.com, *.corp.com
 
+    # The single reviewed git repository that every clearflight_python_script step fetches from.
+    # Workflows only pass `ref` and `script` — they cannot point at another repository, so all
+    # script code goes through this repository's review process. Empty = script steps cannot run.
+    # Also settable as CLEARFLIGHT_PY_SCRIPT_REPO (takes precedence when set).
+    # For local development the example scripts live in this checkout, e.g. file:///path/to/clearflight
+    repo: ""   # e.g. https://git.example.com/ci/approved-scripts.git
+
 # ---------------------------------------------------------------- Execution
 execution:
   # auto: use ansible-runner when available, otherwise fall back to the built-in executor

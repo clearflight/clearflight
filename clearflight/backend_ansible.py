@@ -162,6 +162,9 @@ def _envvars(ctx: ExecContext) -> Dict[str, str]:
     policy = str(getattr(get_settings(), "py_script_allowed_hosts", "") or "")
     if policy:
         env["CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS"] = policy
+    repo = str(getattr(get_settings(), "py_script_repo", "") or "")
+    if repo:
+        env["CLEARFLIGHT_PY_SCRIPT_REPO"] = repo
     return env
 
 

@@ -24,20 +24,24 @@ api() {
 }
 ```
 
-## Prerequisite: allow the repository host
+## Prerequisite: configure the reviewed repository and allow its host
 
-The module refuses every repository URL until the host is allow-listed. A system administrator
-sets it in `config.yaml` or the environment:
+Python script steps fetch from **one centrally configured repository** — the repository URL is not
+a workflow option, so every script must go through that repository's review process. A system
+administrator sets it in `config.yaml` or the environment:
 
 ```yaml
 modules:
   python_script:
-    allowed_hosts: "git.example.com,*.corp.example"
-# or CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS=git.example.com
+    repo: "https://git.example.com/ci/approved-scripts.git"   # required
+    allowed_hosts: "git.example.com,*.corp.example"           # host of that repo, required too
+# or CLEARFLIGHT_PY_SCRIPT_REPO=https://... and CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS=git.example.com
 ```
 
-An empty allow-list means nothing is allowed (secure default). `file://` works only when the list
-contains the token `file`. Confirm the module is visible with `GET /api/v1/modules`.
+An empty `repo` means no script step can run; an empty allow-list means no host is allowed (secure
+defaults). `file://` works only when `allowed_hosts` contains the token `file`. Workflows must not
+pass `repo:` in `args:` — the module refuses it; pass only `ref` and `script`. Confirm the module
+is visible with `GET /api/v1/modules`.
 
 ## 1. Workflow YAML
 
@@ -59,8 +63,7 @@ stages:
         credentials: [registry]  # the script can read only what is listed here
         timeout: 600
         args:
-          repo: https://git.example.com/ci/tools.git
-          ref: 4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39   # full commit sha
+          ref: 4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39   # full commit sha in the reviewed repo
           script: scripts/tag.py
           args: ["--image", "{{ image }}"]
         register: tag
@@ -102,7 +105,6 @@ stages:
           # Hyphenated credential names need bracket subscript syntax in templates
           GIT_TOKEN: "{{ cred['scm-alm-github-systems-uk-hsbc'].password }}"
         args:
-          repo: https://alm-github.systems.uk.hsbc/43616689/workflow
           ref: 570ed566257f9df9c2f1fb42410fcb033c588a5b
           script: scripts/extract_jenkins_log.py
           token_env: GIT_TOKEN
@@ -244,8 +246,12 @@ data = open(path, encoding="utf-8").read()
 
 ## Rules that bite
 
-- **The allow-list is empty by default.** If the step fails immediately with a host refusal, the
-  repository host is not in `modules.python_script.allowed_hosts` / `CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS`.
+- **The repository is configured centrally and the allow-list is empty by default.** If the step
+  fails immediately with "no script repository is configured", set `modules.python_script.repo` /
+  `CLEARFLIGHT_PY_SCRIPT_REPO`; with a host refusal, the repository host is not in
+  `modules.python_script.allowed_hosts` / `CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS`.
+- **Never pass `repo:` in a step's `args:`.** The step is refused; scripts live in the one reviewed
+  repository and a workflow only names `ref` and `script`.
 - **Pin the commit.** A branch ref without `allow_unpinned: true` is refused; a pin that no longer
   exists fails instead of falling back to the branch head.
 - **Only declared credentials exist.** `clearflight.credential("x")` raises unless `x` is in the
@@ -272,7 +278,8 @@ api "$BASE/api/v1/modules" | jq '.[] | select(.name=="clearflight_python_script"
 
 ## Checklist
 
-- [ ] Repository host is in the python_script allow-list
+- [ ] Script is in the centrally configured repository (`modules.python_script.repo`) and its host is allow-listed
+- [ ] Workflow `args` names only `ref` + `script` (no `repo:`)
 - [ ] `ref` is a full commit sha (or `allow_unpinned: true` is intentional)
 - [ ] Credential names are declared on the step/stage/workflow, not inlined in `args`/`env`
 - [ ] Script reads context through `import clearflight`; no reads of sibling step internals

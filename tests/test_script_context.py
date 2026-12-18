@@ -653,11 +653,12 @@ class TestModuleWithContext(unittest.TestCase):
 
     def _call(self, **args):
         payload = json.dumps({"ANSIBLE_MODULE_ARGS": {
-            "repo": self.url, "ref": self.sha, "script": "scripts/job.py", "timeout": 60, **args}})
+            "ref": self.sha, "script": "scripts/job.py", "timeout": 60, **args}})
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "CLEARFLIGHT_WORKSPACE": str(self.ws),
             "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS": "file",
+            "CLEARFLIGHT_PY_SCRIPT_REPO": self.url,
             "CLEARFLIGHT_CONTEXT_DIR": str(self.ctx),
             "CLEARFLIGHT_CONTEXT_FILE": str(self.ctx / "context.json"),
             "CLEARFLIGHT_CREDENTIALS_FILE": str(self.ctx / "credentials.json"),
@@ -681,11 +682,12 @@ class TestModuleWithContext(unittest.TestCase):
 
     def test_require_context_fails_loudly_without_one(self):
         payload = json.dumps({"ANSIBLE_MODULE_ARGS": {
-            "repo": self.url, "ref": self.sha, "script": "scripts/job.py", "context": "require"}})
+            "ref": self.sha, "script": "scripts/job.py", "context": "require"}})
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "CLEARFLIGHT_WORKSPACE": str(self.ws),
             "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS": "file",
+            "CLEARFLIGHT_PY_SCRIPT_REPO": self.url,
         }
         proc = subprocess.run([sys.executable, str(MODULE)], input=payload, capture_output=True,
                               text=True, env=env, timeout=120)
@@ -697,11 +699,12 @@ class TestModuleWithContext(unittest.TestCase):
         """`CLEARFLIGHT_CONTEXT_DIR` empty must not degrade to Path(".") and pick up ./launcher.py."""
         (self.ws / "launcher.py").write_text("raise SystemExit('hijacked')\n", encoding="utf-8")
         payload = json.dumps({"ANSIBLE_MODULE_ARGS": {
-            "repo": self.url, "ref": self.sha, "script": "scripts/no_sdk.py"}})
+            "ref": self.sha, "script": "scripts/no_sdk.py"}})
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "CLEARFLIGHT_WORKSPACE": str(self.ws),
             "CLEARFLIGHT_PY_SCRIPT_ALLOWED_HOSTS": "file",
+            "CLEARFLIGHT_PY_SCRIPT_REPO": self.url,
             "CLEARFLIGHT_CONTEXT_DIR": "",
             "CLEARFLIGHT_CONTEXT_FILE": "",
         }
