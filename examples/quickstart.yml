@@ -1,4 +1,6 @@
-# Run context example
+# Quickstart — the smallest useful workflow
+#
+# Context reference map (the full reference is examples/workflow-features.yml):
 #
 # Run it from the Runs page; the stored context is on the run detail page (Context tab).
 #
@@ -13,9 +15,9 @@
 #   4. Failed steps also enter the context (status=ignored / failed, with failed: true),
 #      so downstream can build compensation branches on them
 #   5. The context is persisted in the run_contexts table and can still be queried after the run ends
-name: context-demo
+name: quickstart
 trigger: auto
-description: The workflow-level context — register results read across stages, and failed results that can be consumed
+description: A runnable pipeline showing the run context — register results read across stages, and failed results consumed downstream
 version: "1"
 
 vars:

@@ -561,7 +561,7 @@ releases the step, no need to know the endpoint.
 > the process hosting this run — the same address the UI itself uses. There is no "start another
 > process to approve" path.
 
-Runnable example: `examples/ci.input-demo.yml`.
+Runnable examples: `examples/workflow-features.yml` (the `approval` stage, all four input types + a `roles` gate) and `examples/ci.credential-demo.yml` (with `user_credentials` notes).
 
 ---
 

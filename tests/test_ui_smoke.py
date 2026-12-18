@@ -544,11 +544,11 @@ class TestUISmoke(unittest.TestCase):
 
         A run must **really be started**: with an empty database the detail page only
         renders a 404, the tabs never appear, and nothing is tested. This uses
-        `ci.context-demo.yml` (only debug / copy / clearflight_hello, no network).
+        `quickstart.yml` (only debug / copy / clearflight_hello, no network).
         """
-        rid = self._start_run("context-demo")
+        rid = self._start_run("quickstart")
         # Same reasoning as above: an unstartable fixture is a failure, not an absence of test.
-        self.assertTrue(rid, "could not start ci.context-demo (see the server log)")
+        self.assertTrue(rid, "could not start examples/quickstart.yml (see the server log)")
         pg, errs = self._open(f"/runs/{rid}")
         try:
             self._assert_clean(pg, errs, "run detail")

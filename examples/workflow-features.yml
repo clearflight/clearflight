@@ -1,0 +1,825 @@
+# =============================================================================
+# ClearFlight workflow reference — every supported workflow feature in one file
+# =============================================================================
+#
+# This is the single canonical example for authoring a workflow. Copy the parts you need.
+# The compact authoring rules (schema, built-ins, context, limits, Python SDK) are in
+# examples/README.md; the long-form docs are docs/workflow-authoring.md and docs/extending.md.
+#
+#   validate:  POST /api/v1/workflows/validate with {"content": "<file text>"}
+#   run:       Workflows page -> workflow-features -> Run (or POST /api/v1/runs)
+#   inspect:   run detail -> Overview / Logs / Artifacts / Release evidence / Context / Raw
+#
+# The pipeline is a complete CI/CD chain:
+#   prepare -> build -> verify -> gate -> package -> approval -> deploy -> smoke
+#           -> report -> release
+#   rollback / notify run only when something fails (on_failure).
+#
+# Placeholders that need your environment (everything else runs locally):
+#   - repo_url:           the project repository; the build steps assume scripts/build.py,
+#                         scripts/scan.py, tests/ and src/calc.py like the other examples.
+#   - script_repo/ref:    the git repository holding scripts/status_light.py (shipped at
+#                         examples/scripts/status_light.py). The module requires a full commit
+#                         sha and an allow-listed host (modules.python_script.allowed_hosts).
+#                         To try it locally, point repo at "file://{{ clearflight_home }}" and
+#                         ref at the commit sha you checked out (allow_hosts must contain "file").
+#   - notify webhook:     127.0.0.1:8899/clearflight; delivery failures are logged only.
+#   - clearflight_http_check needs outbound HTTP only for its default URL; here it probes a
+#     local server started by the preceding shell step, so no internet access is required.
+#
+# -----------------------------------------------------------------------------
+# Coverage map
+# -----------------------------------------------------------------------------
+# workflow keys : name / description / version / vars / env / tools (commented) / timeout /
+#                 notify / on_failure / credentials (comments + ci.credential-demo.yml) /
+#                 user_credentials (comments + ci.credential-demo.yml) / trigger
+# stage keys    : name / display / needs / when / parallel (true | false | omitted) / env /
+#                 artifacts (glob + named) / credentials (comments)
+# step keys     : name / needs / module / args (dict | free-form string) / playbook / tasks /
+#                 description / register / when / ignore_errors / retries / retry_delay /
+#                 retry_backoff / retry_max_delay / retry_jitter / timeout / env / artifacts /
+#                 outputs / trigger / inputs / roles / credentials (comments)
+# gates         : trigger: manual, step.inputs (string/number/bool/choice), step.roles,
+#                 workflow-level trigger + per-step trigger override
+# context       : {{ flat_register }} / ctx.steps.<step> / ctx.stages.<stage>.<step> /
+#                 ctx.vars.* / ctx.run.* (ctx.env is the deprecated alias) / inputs.* /
+#                 artifacts.<stage>.<name> / failed & skipped & ignored step state
+# built-ins     : run_id / workflow / workspace / artifacts_dir / clearflight_home /
+#                 clearflight_examples / now / component / application_id / user / user_id /
+#                 user_source
+# states        : success / failed / skipped / ignored (ignore_errors) / waiting (gate) /
+#                 canceled / timed_out (workflow timeout)
+# modules shown : git / command / shell / copy / template / template + file / stat / find /
+#                 uri / set_fact / debug / assert / fail / lineinfile / clearflight_version_bump /
+#                 clearflight_hello / clearflight_http_check / clearflight_python_script
+#                 (more modules: docs/extending.md, clearflight_sonar_*, clearflight_docker_build,
+#                  clearflight_jenkins_executor, clearflight_jenkins_log_extract)
+# reports       : clearflight.report.json field lights (green / amber / red) produced by the
+#                 Python script; consumed by the Release evidence tab
+#
+# -----------------------------------------------------------------------------
+# Hard limits the loader enforces (see docs/workflow-authoring.md for the full list)
+# -----------------------------------------------------------------------------
+#   - stage and step names are plain identifiers: no "/", "..", spaces, backslash or NUL.
+#   - step `needs` refers to steps in the SAME stage; stage `needs` to earlier/declared stages.
+#     Cycles are refused at load time. `on_failure` must name declared stages.
+#   - retries: 0..10 (MAX_RETRIES); retry_delay/retry_max_delay >= 0; retry_jitter 0..1.
+#   - timeout (step) is a positive integer in seconds, applied per attempt (not total);
+#     workflow timeout is a positive number in seconds.
+#   - inputs: key ^[A-Za-z_][A-Za-z0-9_]*$, unique per step; type string|number|bool|choice;
+#     choices required for choice and refused otherwise; pattern only for string.
+#   - roles: ^[a-z][a-z0-9_-]{1,31}$ (lowercase only; unknown roles warn at validate).
+#   - artifacts are relative to {{ workspace }}; only files inside the workspace are collected.
+#     A named artifact needs both name and path; names are unique within a step.
+#   - a name may not appear under both `credentials` and `user_credentials` anywhere.
+#   - register / outputs / set_fact may not write built-ins, `tools`, or a workflow var.
+#   - `tools:` names ^[a-z][a-z0-9_]{0,31}$ and absolute paths; workflow level only.
+#   - `when` is a plain expression, never `{{ }}`; false means skipped, not failed.
+#   - quote version strings in vars (`"1.4.0"`), YAML 1.1 reads bare `on` as true.
+# =============================================================================
+name: workflow-features
+# Workflow-level default trigger: auto (steps run when dependencies finish) or manual (every step
+# without its own trigger waits for a person). A step's `trigger: auto` overrides a manual workflow.
+trigger: auto
+description: Reference pipeline covering every workflow feature — DAG, parallelism, conditions, retries/backoff, timeouts, gates with inputs/roles, artifacts, report lights, Python SDK, rollback and notifications
+version: "1"
+
+# ---------------------------------------------------------------- workflow timeout
+# Total seconds for the whole run. On expiry the run is canceled and ends as timed_out
+# (a manual gate that is still waiting does not count as expired on its own: gate timeout
+# only records the message and keeps the step waiting).
+timeout: 1800
+
+# ---------------------------------------------------------------- notifications
+# Dispatched after the run ends; merged with the global CLEARFLIGHT_NOTIFY_* settings.
+# Allowed fields per entry: on, channel (webhook|email), url, headers, to, subject_prefix.
+# Events in `on`: failure / success / recovered. Quote "on" (YAML 1.1 reads bare on as true).
+notify:
+  - channel: webhook
+    url: "http://127.0.0.1:8899/clearflight"
+    "on": [failure, success, recovered]
+    headers:
+      X-Source: clearflight
+    subject_prefix: "[clearflight workflow-features]"
+  # Email entry (needs CLEARFLIGHT_NOTIFY_SMTP_HOST / PORT / USER / PASSWORD / FROM):
+  # - channel: email
+  #   to: ["devops@example.com"]
+  #   "on": [failure]
+
+# ---------------------------------------------------------------- tools (optional)
+# Absolute paths of toolchain binaries. Declaring one makes `{{ tools.<name> }}` render that
+# path AND prepends its directory to every step's PATH (children such as `node` are found).
+# Values must render to an absolute path; `~` and relative paths are rejected. Workflow level
+# only; existence is checked at preflight as the demoted step user.
+# Ask the runner what it has: GET /api/v1/system/tools
+# tools:
+#   python3: /usr/bin/python3
+#   npm: /usr/local/node20/bin/npm
+
+# ---------------------------------------------------------------- variables
+# vars are strings when interpolated. They can be overridden by run/release parameters and may
+# reference built-in variables (`{{ workspace }}`). Built-ins always win over these names.
+vars:
+  app_name: sample-app
+  base_version: "1.4.0"
+  bump_part: minor
+  repo_url: "https://github.com/your-org/your-repo.git"
+  src_dir: "{{ workspace }}/src"
+  min_source_bytes: 10
+  probe_port: 8213
+  site_port: 8211
+  deploy_root: "{{ workspace }}/deploy"
+  staging_dir: "{{ deploy_root }}/staging"
+  prod_dir: "{{ deploy_root }}/prod"
+  # Python script source (full commit sha + allow-listed host, see the header):
+  script_repo: "https://git.example.com/ci/tools.git"
+  script_ref: "0000000000000000000000000000000000000000"
+
+# ---------------------------------------------------------------- environment variables
+# Injected into every step process (workflow < stage < step, later level wins). This is
+# unrelated to deploy "environments", which are just variables/stages in a workflow.
+env:
+  CI: "true"
+  PYTHONUNBUFFERED: "1"
+
+# ---------------------------------------------------------------- credentials (optional)
+# Declare credential names here/stage/step; values live in the credential store, never here.
+# Inner level wins, merged by name. Reference a field with {{ cred.<name>.<field> }}
+# (bracket form {{ cred['my-api'].token }} or underscore alias {{ cred.my_api.token }}).
+# Personal credentials use the SAME syntax under `user_credentials:` but must be credential
+# TYPE names (`user_credentials: [jira]`) resolved against the run initiator; they never fall
+# back to an application credential and are refused for runs without a user identity.
+# A name cannot appear under both keys. Declaring a credential makes it a preflight gate.
+# Runnable credential examples (app + personal + redaction): examples/ci.credential-demo.yml
+# credentials: [demo-api]
+# user_credentials: [jira]
+
+# ---------------------------------------------------------------- failure hooks
+# Stages listed here run after a stage fails. They must be declared below and are not part of
+# the normal DAG. Cancel does not trigger on_failure.
+on_failure: [rollback, notify]
+
+stages:
+  # ===========================================================================
+  # 1. prepare — built-ins, vars/env, custom modules, tasks, outputs, set_fact, when, hyphen names
+  # ===========================================================================
+  - name: prepare
+    display: Prepare
+    steps:
+      # Built-in variables always exist (empty string when unavailable) and cannot be shadowed:
+      # run_id, workflow, workspace, artifacts_dir, clearflight_home, clearflight_examples,
+      # now, component, application_id, user, user_id, user_source.
+      - name: show-builtins
+        module: debug
+        description: Every built-in variable at a glance
+        args:
+          msg: "run={{ run_id }} wf={{ workflow }} ws={{ workspace }} artifacts={{ artifacts_dir }} home={{ clearflight_home }} examples={{ clearflight_examples }} now={{ now }} app={{ application_id }} component={{ component | default('', true) }}"
+
+      # ctx.vars.* = workflow vars + run params; ctx.run.* = built-in metadata (ctx.env is the
+      # deprecated alias of ctx.run). user / user_id / user_source describe who started the run.
+      - name: ctx-probe
+        module: debug
+        description: ctx.vars / ctx.run namespaces and the initiator fields
+        args:
+          msg: "vars.app_name={{ ctx.vars.app_name }} run.run_id={{ ctx.run.run_id }} user={{ user }} id={{ user_id }} source={{ user_source }}"
+
+      # Custom module: compute the next version. `register: ver` puts the whole result in the
+      # context as both `{{ ver.* }}` and `{{ ctx.steps['next-version'].* }}`.
+      - name: next-version
+        module: clearflight_version_bump
+        description: Custom module — bump version using a workflow var
+        args:
+          version: "{{ base_version }}"
+          part: "{{ bump_part }}"
+        register: ver
+
+      # Custom module: idempotent file write (changed=false on a repeat run).
+      - name: greet
+        module: clearflight_hello
+        description: Custom module — idempotent file write + check mode
+        args:
+          name: clearflight
+          path: "greeting.txt"
+
+      # tasks: several modules combined in one step, run in declaration order. A task supports
+      # name / module / args / playbook / when / ignore_errors. Step-level env and artifacts
+      # still belong to the step.
+      - name: multi-module
+        description: tasks (multiple modules in one step) + step-level env + step-level artifacts
+        env:
+          STEP_FLAG: step-level
+        tasks:
+          - name: write the env probe
+            module: shell
+            args:
+              cmd: 'echo "CI=$CI STEP_FLAG=$STEP_FLAG" | tee {{ workspace }}/env-probe.txt'
+          - name: confirm the file exists
+            module: stat
+            args:
+              path: "{{ workspace }}/env-probe.txt"
+        artifacts:
+          - "env-probe.txt"
+
+      # Step names with a hyphen MUST use subscript syntax in ctx.steps / ctx.stages:
+      # {{ ctx.steps['next-version'].next_version }} — the dotted form renders silently empty.
+      # `outputs:` publishes just the named values (rendered when the step finishes), unlike
+      # `register:` which stores the whole module result.
+      - name: publish-version
+        module: debug
+        description: outputs — publish named values for downstream steps
+        needs: [next-version]
+        outputs:
+          release_version: "{{ ctx.steps['next-version'].next_version }}"
+        args:
+          msg: "prepared {{ ctx.steps['next-version'].next_version }}"
+
+      - name: write-manifest
+        module: copy
+        description: step.needs + flat register + outputs reference
+        needs: [next-version, publish-version]
+        args:
+          dest: "{{ workspace }}/MANIFEST.txt"
+          content: |
+            app={{ app_name }}
+            current={{ base_version }}
+            next={{ ver.next_version }}
+            output={{ release_version }}
+            run_id={{ run_id }}
+
+      # when false -> skipped; a step that needs it is skipped too (skipped propagates).
+      - name: skipped-probe
+        module: debug
+        description: when is false — marked skipped, never executed
+        when: "false"
+        args:
+          msg: "never runs"
+
+      - name: after-skipped
+        module: debug
+        description: depends on a skipped step — also skipped
+        needs: [skipped-probe]
+        args:
+          msg: "never runs (upstream skipped)"
+    artifacts:
+      - "MANIFEST.txt"
+      - "greeting.txt"
+
+  # ===========================================================================
+  # 2. build — parallel: true, stage env/artifacts, retries with backoff+jitter, timeout
+  # ===========================================================================
+  - name: build
+    display: Build
+    needs: [prepare]
+    parallel: true
+    env:
+      BUILD_ENV: staging
+    steps:
+      - name: checkout
+        module: git
+        description: clone the project repository (retries + per-attempt timeout)
+        retries: 1
+        retry_delay: 0.5
+        timeout: 120
+        args:
+          repo: "{{ repo_url }}"
+          dest: "{{ src_dir }}"
+        register: git_info
+
+      - name: prepare-dist
+        module: file
+        description: create the artifact directory after checkout
+        needs: [checkout]
+        args:
+          path: "{{ workspace }}/dist"
+          state: directory
+
+      - name: run-build
+        module: command
+        description: run the build script (command module)
+        needs: [prepare-dist]
+        args:
+          cmd: "python3 scripts/build.py --version {{ ver.next_version }} --out {{ workspace }}/dist"
+          chdir: "{{ src_dir }}"
+        register: build_out
+
+      # Fails on the first attempt and succeeds on retry. Backoff: 0.3s, 0.6s, ... capped at 2s,
+      # jitter ±20%. retries is capped at 10 by the loader; jitter must be between 0 and 1.
+      - name: flaky-probe
+        module: shell
+        description: retry with exponential back-off + jitter
+        needs: [run-build]
+        retries: 2
+        retry_delay: 0.3
+        retry_backoff: exponential
+        retry_max_delay: 2
+        retry_jitter: 0.2
+        args:
+          cmd: "test -f {{ workspace }}/.flaky-ok && echo 'retry succeeded' || (touch {{ workspace }}/.flaky-ok && echo 'first attempt' && exit 1)"
+
+      # timeout is per attempt: the step is killed after 2s, ignore_errors records it as
+      # `ignored` (the effective status is success, the pipeline continues).
+      - name: slow-probe
+        module: shell
+        description: timeout + ignore_errors -> status ignored
+        needs: [run-build]
+        timeout: 2
+        ignore_errors: true
+        args:
+          cmd: "sleep 5; echo 'never reached'"
+
+      - name: changelog
+        module: lineinfile
+        description: idempotent CHANGELOG line (lineinfile)
+        needs: [run-build]
+        args:
+          path: "{{ workspace }}/CHANGELOG.md"
+          create: true
+          regexp: '^## {{ ver.next_version }}'
+          line: "## {{ ver.next_version }} — {{ now }}"
+
+      - name: render-banner
+        module: template
+        description: render a template directly from content (template module)
+        needs: [run-build]
+        args:
+          dest: "{{ workspace }}/dist/BANNER.txt"
+          content: |
+            {{ app_name }} {{ ver.next_version }}
+            build by {{ user }} at {{ now }}
+            git {{ git_info.after }}
+        register: banner
+    artifacts:
+      - "dist/**/*.py"
+      - "dist/VERSION"
+      - "dist/BUILD_INFO.json"
+      - "dist/BANNER.txt"
+      - "CHANGELOG.md"
+
+  # ===========================================================================
+  # 3. verify — parallel branches, assert/find/stat, fail + ignore_errors
+  # ===========================================================================
+  - name: verify
+    display: Verify
+    needs: [build]
+    parallel: true
+    steps:
+      - name: unit-test
+        module: command
+        description: run the project's tests
+        args:
+          cmd: "python3 -m unittest discover -s tests -v"
+          chdir: "{{ src_dir }}"
+        register: unit_result
+
+      - name: import-check
+        module: shell
+        description: smoke check that the package imports
+        args:
+          cmd: "cd {{ src_dir }} && PYTHONPATH=src python3 -c \"import calc; print('calc ok', calc.VERSION)\""
+
+      - name: count-source
+        module: stat
+        description: source size used by the quality gate
+        args:
+          path: "{{ src_dir }}/src/calc.py"
+        register: src_stat
+
+      - name: find-artifacts
+        module: find
+        description: find module — locate build outputs
+        args:
+          paths: ["{{ workspace }}/dist"]
+          patterns: ["*.py", "VERSION"]
+          recurse: true
+        register: found
+
+      # assert fails the step when a condition is false; `that` takes plain expressions.
+      - name: assert-source
+        module: assert
+        description: assert module — fail the stage when the build output is missing
+        needs: [count-source, find-artifacts]
+        args:
+          that:
+            - "src_stat.stat.size >= min_source_bytes"
+            - "found.matched >= 3"
+          success_msg: "Source and artifacts check out"
+          fail_msg: "Source too small or artifacts missing"
+
+      # args accepts a free-form string (ansible _raw_params style).
+      - name: free-form-args
+        module: command
+        description: args as a string instead of a mapping
+        args: "echo free-form args work; echo second line"
+
+      # fail module + ignore_errors: the step is `ignored` and does not block the stage.
+      - name: optional-check
+        module: fail
+        description: fail module + ignore_errors -> ignored, pipeline continues
+        ignore_errors: true
+        args:
+          msg: "Optional check failed (caught by ignore_errors)"
+
+  # ===========================================================================
+  # 4. gate — stage-level when on upstream status + custom HTTP gate with retry
+  # ===========================================================================
+  - name: gate
+    display: Quality gate
+    needs: [verify]
+    # Stage-level when sees the real results of every stage: `<stage>_status` or
+    # `stages.<stage>.status`, plus always()/success()/failed().
+    when: "verify_status == 'success'"
+    steps:
+      - name: start-probe
+        module: shell
+        description: serve dist/ on a local port for the HTTP gate
+        ignore_errors: true
+        args:
+          cmd: "fuser -k -n tcp {{ probe_port }} >/dev/null 2>&1 ; sleep 0.3 ; (cd {{ workspace }}/dist && nohup python3 -m http.server {{ probe_port }} >/dev/null 2>&1 &) ; sleep 1.2 ; echo started"
+
+      - name: http-gate
+        module: clearflight_http_check
+        description: custom module — HTTP status/body assertion gate (fail blocks the stage)
+        needs: [start-probe]
+        retries: 3
+        retry_delay: 1
+        retry_backoff: exponential
+        retry_max_delay: 5
+        retry_jitter: 0.2
+        register: gate_result
+        args:
+          url: "http://127.0.0.1:{{ probe_port }}/"
+          status: [200]
+          timeout: 5
+
+      - name: size-gate
+        module: debug
+        description: step-level when using a number from an upstream register
+        needs: [http-gate]
+        when: "src_stat.stat.size >= min_source_bytes"
+        args:
+          msg: "source is {{ src_stat.stat.size }} bytes >= {{ min_source_bytes }}, HTTP {{ gate_result.status_code }}"
+
+  # ===========================================================================
+  # 5. package — serial steps + named artifacts
+  # ===========================================================================
+  - name: package
+    display: Package
+    needs: [gate]
+    steps:
+      - name: tar-archive
+        module: command
+        description: build the release archive
+        args:
+          cmd: "tar -czf {{ workspace }}/dist/{{ app_name }}-{{ ver.next_version }}.tar.gz -C {{ workspace }}/dist sample-app-{{ ver.next_version }} VERSION BUILD_INFO.json BANNER.txt"
+
+      - name: checksum
+        module: shell
+        description: produce SHA256SUMS
+        needs: [tar-archive]
+        args:
+          cmd: "cd {{ workspace }}/dist && sha256sum {{ app_name }}-{{ ver.next_version }}.tar.gz > SHA256SUMS && cat SHA256SUMS"
+
+      - name: verify-archive
+        module: stat
+        description: verify the archive exists
+        needs: [checksum]
+        args:
+          path: "{{ workspace }}/dist/{{ app_name }}-{{ ver.next_version }}.tar.gz"
+        register: archive_stat
+    artifacts:
+      # Named artifacts: later steps read `{{ artifacts.<stage>.<name> }}` (a list of paths),
+      # e.g. `{{ artifacts.package.archive | first }}`. Names are unique within a step.
+      - name: archive
+        path: "dist/*.tar.gz"
+      - name: checksums
+        path: "dist/SHA256SUMS"
+
+  # ===========================================================================
+  # 6. approval — manual gates: trigger: manual, inputs (all 4 types), roles, outputs
+  # ===========================================================================
+  - name: approval
+    display: Manual approval
+    needs: [package]
+    steps:
+      # A step declaring `inputs` ALWAYS stops and waits for the form (status waiting),
+      # on every entry point (UI, API, release, schedule, CLI). No switch skips it.
+      # All four input types: string / number / bool / choice.
+      - name: release_approval
+        module: debug
+        description: release approval form — string + number + bool + choice
+        trigger: manual
+        inputs:
+          - key: canary_percent
+            label: Canary percentage
+            type: number
+            default: 10
+            help: An integer from 0 to 100
+          - key: strategy
+            label: Release strategy
+            type: choice
+            choices: [rolling, blue-green, canary]
+            default: rolling
+          - key: go_prod
+            label: Continue to production after staging passes
+            type: bool
+            default: true
+            help: Turn it off and the production steps are skipped, staging still runs
+          - key: change_ticket
+            label: Change ticket
+            type: string
+            required: true
+            pattern: '^CHG-\d{4,}$'
+            default: "CHG-20261104"
+            placeholder: CHG-20261104
+            help: The form CHG- followed by at least four digits
+        # outputs: rendered when the step finishes. Inputs are referenced with the always-safe
+        # qualified form `inputs['<stage>/<step>'].<key>`; the shorthand `inputs.<step>.<key>`
+        # works only when the step name is unique in the workflow (and has no hyphen).
+        outputs:
+          version: "{{ ver.next_version }}"
+          canary_percent: "{{ inputs['approval/release_approval'].canary_percent }}"
+          strategy: "{{ inputs['approval/release_approval'].strategy }}"
+          go_prod: "{{ inputs['approval/release_approval'].go_prod }}"
+          change_ticket: "{{ inputs['approval/release_approval'].change_ticket }}"
+        args:
+          msg: "Approved: {{ ver.next_version }} (canary {{ inputs.release_approval.canary_percent }}%, strategy {{ inputs.release_approval.strategy }}, production={{ inputs.release_approval.go_prod }}, ticket {{ inputs.release_approval.change_ticket }})"
+
+      # A second gate with no form: trigger: manual is the approval; roles narrows WHO may
+      # approve (any listed role, plus admins). Role names are lowercase app roles; if `qa` is
+      # not defined in this application only administrators can approve. roles alone also
+      # gates a step even without `trigger: manual`.
+      - name: qa_signoff
+        module: debug
+        description: role-gated manual sign-off (requires the qa role or an admin)
+        needs: [release_approval]
+        trigger: manual
+        roles: [qa]
+        args:
+          msg: "QA sign-off recorded by {{ user }} for {{ version }}"
+
+      - name: audit-trail
+        module: debug
+        description: outputs + qualified inputs form + both gate results
+        needs: [qa_signoff]
+        args:
+          msg: "Audit trail run={{ run_id }}: version={{ version }} go_prod={{ go_prod }} strategy={{ strategy }} ticket={{ change_ticket }} qa={{ ctx.steps.qa_signoff.status }}"
+
+  # ===========================================================================
+  # 7. deploy — two "environments" as two step groups in one stage (no environment field)
+  # ===========================================================================
+  - name: deploy
+    display: Deploy
+    needs: [approval]
+    steps:
+      - name: staging-target
+        module: set_fact
+        description: pick the staging directory (set_fact writes a context variable)
+        args:
+          deploy_dir: "{{ staging_dir }}"
+
+      - name: staging-deploy
+        playbook: playbooks/deploy-dir.yml
+        description: deploy with an ansible playbook referenced by `playbook:`
+        needs: [staging-target]
+
+      - name: staging-check
+        description: tasks — verify VERSION landed
+        needs: [staging-deploy]
+        tasks:
+          - name: confirm VERSION
+            module: stat
+            args:
+              path: "{{ deploy_dir }}/VERSION"
+          - name: echo the version
+            module: shell
+            args:
+              cmd: "cat {{ deploy_dir }}/VERSION"
+
+      - name: staging-record
+        module: shell
+        description: append a deployment record
+        needs: [staging-check]
+        args:
+          cmd: "echo 'run={{ run_id }} app={{ app_name }} version={{ version }} dir={{ deploy_dir }}' | tee -a {{ deploy_root }}/DEPLOY_HISTORY.log"
+
+      # when is a plain expression; input bools/numbers render as strings, so use |bool for
+      # booleans when you need a real boolean.
+      - name: prod-target
+        module: set_fact
+        description: switch to the production directory (skipped when go_prod is false)
+        needs: [staging-record]
+        when: "go_prod|bool"
+        args:
+          deploy_dir: "{{ prod_dir }}"
+
+      - name: prod-deploy
+        playbook: playbooks/deploy-dir.yml
+        description: the same playbook deploying to production
+        needs: [prod-target]
+        when: "go_prod|bool"
+
+      - name: prod-record
+        module: shell
+        description: production deployment record
+        needs: [prod-deploy]
+        when: "go_prod|bool"
+        args:
+          cmd: "echo 'run={{ run_id }} app={{ app_name }} version={{ version }} dir={{ deploy_dir }}' | tee -a {{ deploy_root }}/DEPLOY_HISTORY.log"
+
+  # ===========================================================================
+  # 8. smoke — start site, custom HTTP probe, built-in uri module
+  # ===========================================================================
+  - name: smoke
+    display: Smoke test
+    needs: [deploy]
+    steps:
+      - name: start-site
+        module: shell
+        description: serve the deployed directory statically
+        ignore_errors: true
+        args:
+          cmd: "fuser -k -n tcp {{ site_port }} >/dev/null 2>&1 ; sleep 0.3 ; (cd {{ deploy_dir }} && nohup python3 -m http.server {{ site_port }} >/dev/null 2>&1 &) ; sleep 1.5 ; echo started"
+
+      - name: http-probe
+        module: clearflight_http_check
+        description: custom module — HTTP probe with exponential back-off
+        needs: [start-site]
+        retries: 3
+        retry_delay: 1
+        retry_backoff: exponential
+        retry_max_delay: 5
+        retry_jitter: 0.2
+        register: probe
+        args:
+          url: "http://127.0.0.1:{{ site_port }}/"
+          status: [200]
+          timeout: 5
+
+      - name: health-check
+        module: uri
+        description: uri module — health check returning status and body
+        needs: [http-probe]
+        register: health
+        args:
+          url: "http://127.0.0.1:{{ site_port }}/VERSION"
+          method: GET
+          status_code: 200
+          timeout: 10
+
+      - name: smoke-summary
+        module: debug
+        description: smoke verdict from upstream registers
+        needs: [health-check]
+        args:
+          msg: "Smoke passed: {{ deploy_dir }} HTTP {{ probe.status_code }} ({{ probe.elapsed_ms }}ms), VERSION endpoint {{ health.msg }}"
+
+  # ===========================================================================
+  # 9. report — clearflight_python_script + the SDK + clearflight.report.json
+  # ===========================================================================
+  # The script is examples/scripts/status_light.py; copy it to your scripts repository and pin
+  # a real commit sha. Inside the step `import clearflight` is the SDK:
+  #   vars / params / var(name, default)      workflow vars + run params
+  #   env / run / workflow / stage / step     built-in metadata and descriptors
+  #   steps[name] / results(name)             earlier step results (rc, stdout, outputs, status)
+  #   stages[stage][step]                     same results grouped by stage
+  #   inputs / input(key, stage=, step=)      manual-input values
+  #   credential(name, field) / credential_names()   only credentials bound to this step
+  #   artifacts / artifact_path(name)         named artifacts / restore one into the workspace
+  #   set_output(k, v) / set_outputs(**kw)    -> {{ register.outputs.k }} downstream
+  #   log(msg, level) / fail(msg, code) / artifact(path) / as_dict() / workspace / run_id
+  # The module options live under args: repo/ref/script (required), args, context,
+  # token_env, allow_unpinned, protect_system (default true), allow_network (default true),
+  # allow_subprocess (default true; direct os.system/popen/exec/spawn/fork are always refused),
+  # allow_native (default false), writable_paths, workdir, run_as, timeout, max_memory_mb,
+  # max_output_bytes, cleanup. Read-only system + rlimits apply; only declared credentials
+  # reach the script and secrets are redacted from logs.
+  - name: report
+    display: Report
+    needs: [smoke]
+    steps:
+      - name: write-report
+        module: clearflight_python_script
+        description: Python script reads the run context and writes clearflight.report.json
+        register: report_light
+        args:
+          repo: "{{ script_repo }}"
+          ref: "{{ script_ref }}"
+          script: scripts/status_light.py
+          context: require
+          workdir: "{{ workspace }}"
+        artifacts:
+          - "clearflight.report.json"
+
+  # ===========================================================================
+  # 10. release — all context read styles, template, named artifacts, tag
+  # ===========================================================================
+  - name: release
+    display: Release
+    needs: [report]
+    steps:
+      - name: summary
+        module: debug
+        description: every context reference style in one message
+        args:
+          msg: |
+            flat register       = {{ ver.next_version }}
+            register output     = {{ report_light.outputs.status }} ({{ report_light.outputs.green }}/{{ report_light.outputs.lit }} green)
+            ctx.steps (hyphen)  = {{ ctx.steps['next-version'].next_version }}
+            ctx.stages          = {{ ctx.stages.prepare['next-version'].status }}
+            ctx.vars            = {{ ctx.vars.app_name }} / {{ ctx.vars.base_version }}
+            ctx.run             = {{ ctx.run.run_id }}
+            named artifact      = {{ artifacts.package.archive | first }}
+            inputs short        = {{ inputs.release_approval.strategy }} / {{ inputs.release_approval.canary_percent }}
+            inputs qualified    = {{ inputs['approval/release_approval'].change_ticket }}
+            from approval       = canary={{ canary_percent }}% go_prod={{ go_prod }} version={{ version }}
+            upstream registers  = git={{ git_info.after }} archive={{ archive_stat.stat.size }}
+
+      - name: write-template
+        module: copy
+        description: write a jinja2 template (raw keeps {{ }} literal)
+        needs: [summary]
+        args:
+          dest: "{{ workspace }}/RELEASE.md.j2"
+          content: |
+            {% raw %}# {{ app_name }} {{ version }}{% endraw %}
+            {% raw %}- build: {{ ver.next_version }} | git: {{ git_info.after }}{% endraw %}
+            {% raw %}- artifact: {{ app_name }}-{{ ver.next_version }}.tar.gz ({{ archive_stat.stat.size }} bytes){% endraw %}
+            {% raw %}- strategy: {{ strategy }} / canary {{ canary_percent }}%{% endraw %}
+            {% raw %}- targets: staging={{ staging_dir }} prod={{ prod_dir }}{% endraw %}
+            {% raw %}- ticket: {{ change_ticket }} | released by: {{ user }}{% endraw %}
+            {% raw %}- time: {{ now }}{% endraw %}
+
+      - name: render-release-note
+        module: template
+        description: render the jinja2 template with the template module
+        needs: [write-template]
+        args:
+          src: "{{ workspace }}/RELEASE.md.j2"
+          dest: "{{ workspace }}/RELEASE.md"
+        register: note
+
+      - name: tag
+        module: shell
+        description: tag the release in the local clone
+        needs: [render-release-note]
+        args:
+          cmd: "cd {{ src_dir }} && git tag -f 'v{{ version }}' && git tag -l 'v{{ version }}'"
+    artifacts:
+      - "RELEASE.md"
+
+  # ===========================================================================
+  # 11. rollback — on_failure hook 1 (declared, not in the normal DAG)
+  # ===========================================================================
+  - name: rollback
+    display: Failure rollback
+    steps:
+      - name: stop-sites
+        module: shell
+        description: stop temporary servers left behind
+        ignore_errors: true
+        args:
+          cmd: "fuser -k -n tcp {{ site_port }} >/dev/null 2>&1 ; fuser -k -n tcp {{ probe_port }} >/dev/null 2>&1 ; echo cleaned"
+
+      - name: mark-rollback
+        module: copy
+        description: write the rollback marker (reads stage status variables)
+        needs: [stop-sites]
+        args:
+          dest: "{{ workspace }}/ROLLBACK.md"
+          content: |
+            # Rolled back
+            - run_id: {{ run_id }}
+            - failed_stage: {{ build_status | default('not-run') }} / {{ verify_status | default('not-run') }}
+            - time: {{ now }}
+    artifacts:
+      - "ROLLBACK.md"
+
+  # ===========================================================================
+  # 12. notify — on_failure hook 2 with a stage-level failed() predicate
+  # ===========================================================================
+  # Put failed()/success() on the STAGE: stage-level when receives the real per-stage results.
+  # (A step-level when gets dummy predicates — use ctx.steps[...] there instead.)
+  - name: notify
+    display: Failure alert
+    when: "failed()"
+    steps:
+      - name: report-failure
+        module: debug
+        description: print the failure summary
+        args:
+          msg: "Pipeline failed run_id={{ run_id }} — build={{ build_status | default('not-run') }} verify={{ verify_status | default('not-run') }}"
+
+      - name: write-failure-note
+        module: copy
+        description: write the failure record
+        needs: [report-failure]
+        args:
+          dest: "{{ workspace }}/FAILURE.md"
+          content: |
+            # Pipeline failed
+            - workflow: {{ workflow }}
+            - run_id: {{ run_id }}
+            - stages: build={{ build_status | default('not-run') }} verify={{ verify_status | default('not-run') }} deploy={{ deploy_status | default('not-run') }}
+            - time: {{ now }}
+    artifacts:
+      - "FAILURE.md"

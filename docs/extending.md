@@ -275,8 +275,9 @@ ANSI stripping, optional/missing keyword handling, token never returned),
 `clearflight_python_script` (fetch a Python script from a git repository **pinned to a commit** and run
 it in isolation; see the security notes above).
 
-Example workflows: `examples/ci.custom-module.yml`, `examples/ci.context-demo.yml`, and
-`examples/ci.sonar.yml`, all of which run on both backends; `examples/ci.jenkins.yml` shows the
-Jenkins integration end to end.
+Example workflows: `examples/workflow-features.yml` (the canonical all-features reference,
+including a `clearflight_python_script` step and its SDK script `examples/scripts/status_light.py`),
+`examples/quickstart.yml`, `examples/ci.credential-demo.yml`, and `examples/ci.sonar.yml`, all of
+which run on both backends; `examples/ci.jenkins.yml` shows the Jenkins integration end to end.
 
 ---

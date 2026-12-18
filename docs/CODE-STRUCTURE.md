@@ -31,7 +31,7 @@ Size (counted at `1.0.0-beta`):
 | `web/` front end | 41 | 21,952 | JS 18,883 + CSS 2,780 + 289 HTML |
 | `tests/` | 113 | 33,237 | 1,581 cases |
 | `modules/` | 9 | 5,063 | 8 custom modules + the template |
-| `examples/` | 17 | 3,492 | 14 reference pipelines + 2 playbooks + 1 evidence template |
+| `examples/` | 11 | 2,174 | 5 reference pipelines + quickstart + SDK script + README + 2 playbooks + 1 evidence template |
 
 Tests / backend ≈ **0.96**, which is heavy for most projects and reasonable for one whose core is
 orchestration semantics (the suite spends most of its time proving that the wrong thing is refused).
@@ -90,7 +90,7 @@ clearflight/
 │       └── pages/               17 pages
 │
 ├── modules/                    custom modules (docker_build / sonar_scan / sonar_gate / …)
-├── examples/                   14 reference pipelines (nothing reads them at runtime)
+├── examples/                   5 reference pipelines + README/SDK script (nothing reads them at runtime)
 ├── tests/                      113 files
 └── docs/                       the reference documents, including this file
 ```
