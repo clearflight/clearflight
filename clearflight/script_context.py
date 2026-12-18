@@ -63,7 +63,7 @@ class Bundle:
     _run_id: str = ""
     _workspace: Optional[Path] = None
     credentials: Dict[str, Dict[str, Any]] = field(default_factory=dict)
-    owner: Optional[Tuple[str, str]] = None
+    owner: Optional[Tuple[Any, Any]] = None
     #: Directories the module mounts read-only (service code + Python installation). Passed as
     #: newline-separated paths; the module filters out anything containing the workspace.
     protect_paths: List[str] = field(default_factory=list)
@@ -224,7 +224,7 @@ def publish(*, settings: Settings, run_id: str, workflow: Optional[Workflow], st
             step: Step, workspace: Path, view: Dict[str, Any], params: Dict[str, Any],
             credentials: Optional[Dict[str, Dict[str, Any]]] = None,
             inputs: Optional[Dict[str, Any]] = None,
-            owner: Optional[Tuple[str, str]] = None) -> Bundle:
+            owner: Optional[Tuple[Any, Any]] = None) -> Bundle:
     """Write the context directory for one step and return the env that points at it."""
     root = settings.run_dir(run_id) / "script-context"
     root.mkdir(parents=True, exist_ok=True)
@@ -260,10 +260,14 @@ def publish(*, settings: Settings, run_id: str, workflow: Optional[Workflow], st
 
     _copy_runtime(dest)
     if owner and owner[0]:
+        # 0700/0600 next to a run directory the service owns (0755): without this a context
+        # written for one application could be listed/read by another application's UID just
+        # by guessing the run id. The service itself runs as root and is unaffected.
         for path in (root, dest, context_file, *(dest / n for n in _RUNTIME_FILES)):
             if path is None:
                 continue
             try:
+                os.chmod(path, 0o700 if path in (root, dest) else 0o600)
                 hostenv.chown(path, user=owner[0], group=owner[1] or None)
             except (OSError, LookupError):
                 pass
@@ -293,7 +297,7 @@ class ArtifactBroker:
     """
 
     def __init__(self, *, settings: Settings, repos: Any, run_id: str, workspace: Path,
-                 owner: Optional[Tuple[str, str]] = None, store: Any = None) -> None:
+                 owner: Optional[Tuple[Any, Any]] = None, store: Any = None) -> None:
         self.settings = settings
         self.repos = repos
         self.run_id = run_id

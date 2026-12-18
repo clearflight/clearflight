@@ -39,19 +39,47 @@ class ApplicationRepository:
         self.pool = pool
 
     def create(self, app_id: str, name: str, secret: str = "",
-               created_by: str = "", **fields: Any) -> None:
+               created_by: str = "", runner_uid: Optional[int] = None,
+               **fields: Any) -> None:
         bad = set(fields) - APPLICATION_FIELDS - WORKFLOW_SOURCE_FIELDS - WORKFLOW_SYNC_FIELDS
         if bad:
             raise ValueError(f"Disallowed fields: {sorted(bad)}")
-        cols = ["id", "name", "secret", "created_at", "created_by", *fields]
+        cols = ["id", "name", "secret", "created_at", "created_by", "runner_uid", *fields]
         marks = ",".join(["%s"] * len(cols))
         now = _now()
         with self.pool.transaction() as conn:
+            if runner_uid is None:
+                row = conn.execute(
+                    "SELECT nextval('applications_runner_uid_seq') AS n").fetchone()
+                runner_uid = int(row["n"])
             conn.execute(
                 f"INSERT INTO applications({','.join(cols)}) VALUES({marks})",
-                (app_id, name, secret or "", now, created_by or "",
+                (app_id, name, secret or "", now, created_by or "", int(runner_uid),
                  *[fields[k] for k in fields]),
             )
+
+    def ensure_runner_uid(self, app_id: str) -> int:
+        """Return this application's execution UID, allocating one if a legacy row has none.
+
+        Allocation happens inside the UPDATE ... WHERE runner_uid IS NULL so two instances
+        racing on the same row still end up with one UID; the sequence value of the loser is
+        simply skipped (UIDs are never reused anyway).
+        """
+        with self.pool.transaction() as conn:
+            row = conn.execute(
+                "SELECT runner_uid FROM applications WHERE id=%s", (app_id,)).fetchone()
+            if row is None:
+                raise KeyError(app_id)
+            if row["runner_uid"] is not None:
+                return int(row["runner_uid"])
+            row = conn.execute(
+                "UPDATE applications SET runner_uid = nextval('applications_runner_uid_seq')"
+                " WHERE id=%s AND runner_uid IS NULL RETURNING runner_uid", (app_id,)).fetchone()
+            if row is not None:
+                return int(row["runner_uid"])
+            row = conn.execute(
+                "SELECT runner_uid FROM applications WHERE id=%s", (app_id,)).fetchone()
+            return int(row["runner_uid"])
 
     def get(self, app_id: str) -> Optional[Dict[str, Any]]:
         with self.pool.acquire() as conn:

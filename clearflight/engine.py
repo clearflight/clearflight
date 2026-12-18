@@ -34,7 +34,7 @@ from . import backend_ansible, backend_local, events, logstore, redact, script_c
 from .backend_local import ExecContext, ModuleResult
 from .core.config import Settings, get_settings
 from .core.logging import bind, get_logger, unbind
-from .core import hostenv, toolchain
+from .core import hostenv, runuser, toolchain
 from . import modules
 from .core.metrics import gauge, incr, observe
 from .core.security import PathPolicy, SecurityError
@@ -460,8 +460,21 @@ class Engine:
         self._paths = PathPolicy(self.settings)
         self.creds = CredentialService(self.repos, self.settings)
         # privilege-drop identity: empty when disabled / user missing (child keeps
-        # the current identity)
+        # the current identity). With per-app isolation `_run_user` is only the shared
+        # runtime account/group; each run resolves its own account through `_identity_for_run`.
+        self._app_isolation = bool(self.settings.demote_enabled
+                                   and self.settings.app_uid_isolation)
+        if self._app_isolation:
+            # The runtime group and /opt permissions are keyed to this account: create it
+            # before the first run needs to resolve a step identity.
+            try:
+                runuser.ensure_run_user(self.settings)
+            except Exception as exc:  # noqa: BLE001 - reported when the first run resolves
+                _log.warning("runtime user bootstrap failed: %s", exc)
         self._run_user, self._run_group = self._resolve_demote()
+        self._identities: Dict[str, runuser.RunIdentity] = {}
+        self._identity_lock = threading.Lock()
+        self._runtime_group: Optional[Tuple[str, int]] = None
         self._prepare_run_dirs()
         # context write sequence: contiguous seq per run (not MAX(seq)+1, which would
         # be a read-modify-write race)
@@ -530,6 +543,12 @@ class Engine:
         group = (self.settings.run_group or "").strip()
         return user, group
 
+    def _runtime_group_entry(self) -> Tuple[str, int]:
+        """Resolve (name, gid) of the shared runtime group, caching per engine."""
+        if self._runtime_group is None:
+            self._runtime_group = runuser.runtime_group(self.settings)
+        return self._runtime_group
+
     def _prepare_run_dirs(self) -> None:
         """Make the run-volume parents traversable by the step user.
 
@@ -538,24 +557,29 @@ class Engine:
         become 0750 root:root, so a runner-owned workspace still cannot be entered: `mkdir
         <workspace>/jenkins` fails with EACCES naming `/var/lib/clearflight/workspaces/<id>/
         jenkins` even though the workspace itself belongs to the runner. Keep the parents
-        root-owned with mode 0750 and the runner's group, the same shape install.sh sets on
-        the data dir; only that group can traverse, nobody gets write access.
+        root-owned with mode 0750 and the runtime group, the same shape install.sh sets on
+        the data dir; only that group can traverse, nobody gets write access. Every per-app
+        account is a supplementary member of that group (and carries no other groups).
         """
         if not self._run_user or not hostenv.is_root():
             return
         try:
-            import pwd
+            if self._app_isolation:
+                _name, gid = self._runtime_group_entry()
+            else:
+                import pwd
 
-            gid = pwd.getpwnam(self._run_user).pw_gid
-        except (KeyError, ImportError):
+                gid = pwd.getpwnam(self._run_user).pw_gid
+                if self._run_group:
+                    try:
+                        import grp
+
+                        gid = grp.getgrnam(self._run_group).gr_gid
+                    except (KeyError, ImportError):
+                        pass
+        except Exception as exc:  # noqa: BLE001 - reported again when a run resolves its uid
+            _log.warning("cannot resolve runtime group for %s: %s", self._run_user, exc)
             return
-        if self._run_group:
-            try:
-                import grp
-
-                gid = grp.getgrnam(self._run_group).gr_gid
-            except (KeyError, ImportError):
-                pass
         s = self.settings
         for d in (s.data_dir, s.logs_dir, s.runs_dir, s.workspaces_dir):
             try:
@@ -568,16 +592,85 @@ class Engine:
             except OSError as exc:
                 _log.warning("cannot prepare directory %s for %s: %s", d, self._run_user, exc)
 
-    def _chown(self, path: Path) -> None:
-        """chown the run-level directories to the privilege-drop user; failure does not block
-        (falls back to root-readable)."""
-        try:
-            hostenv.chown(path, user=self._run_user or None,
-                          group=self._run_group or None)
-        except (OSError, LookupError) as exc:
-            _log.warning("chown %s -> %s failed: %s", path, self._run_user, exc)
+    # ------------------------------------------------------------ per-run identity
 
-    def _ensure_workspace(self, workspace: Path, shallow: bool = False) -> None:
+    def _legacy_identity(self) -> Optional[runuser.RunIdentity]:
+        """The single shared identity (legacy mode / tests that set `_run_user` directly)."""
+        if not self._run_user or hostenv.IS_WINDOWS:
+            return None
+        try:
+            import pwd
+
+            pw = pwd.getpwnam(self._run_user)
+        except (KeyError, ImportError):
+            return None
+        gid = pw.pw_gid
+        group_name = self._run_group or ""
+        if self._run_group:
+            try:
+                import grp
+
+                gid = grp.getgrnam(self._run_group).gr_gid
+            except (KeyError, ImportError):
+                pass
+        try:
+            groups = tuple(int(g) for g in os.getgrouplist(self._run_user, pw.pw_gid))
+        except (OSError, AttributeError):
+            groups = (pw.pw_gid,)
+        return runuser.RunIdentity(user=self._run_user, uid=pw.pw_uid, gid=gid,
+                                   groups=groups, group=group_name)
+
+    def _identity_for_app(self, app_id: str) -> runuser.RunIdentity:
+        """Resolve (and lazily materialize) the application's execution identity.
+
+        Serialized on the engine lock: two layer threads starting the first runs of the same
+        application would otherwise race `useradd` (the loser sees "already exists" and fails
+        the run). Across processes the account helpers tolerate winning that same race.
+        """
+        with self._identity_lock:
+            try:
+                row = self.repos.applications.get(app_id)
+                if row is None:
+                    raise KeyError(app_id)
+                uid = row.get("runner_uid")
+                if uid is None:
+                    uid = self.repos.applications.ensure_runner_uid(app_id)
+                uid = int(uid)
+                cache_key = f"{app_id}:{uid}"
+                cached = self._identities.get(cache_key)
+                if cached is not None:
+                    return cached
+                name, real_uid, gid = runuser.ensure_app_user(app_id, uid, self.settings)
+                _rt_name, runtime_gid = self._runtime_group_entry()
+            except Exception as exc:  # noqa: BLE001 - fail the run, never fall back to root/other
+                raise RuntimeError(
+                    f"cannot resolve the execution identity for application {app_id}: {exc}"
+                ) from exc
+            groups = tuple(g for g in (runtime_gid,) if g != gid)
+            ident = runuser.RunIdentity(user=name, uid=real_uid, gid=gid, groups=groups,
+                                        group=name, app_id=app_id)
+            self._identities[cache_key] = ident
+            return ident
+
+    def _identity_for_run(self, run_id: str) -> Optional[runuser.RunIdentity]:
+        """Identity a step of this run must execute as; None when privilege drop is off."""
+        if self._app_isolation:
+            return self._identity_for_app(self._run_application(run_id))
+        return self._legacy_identity()
+
+    def _chown(self, path: Path, identity: Optional[runuser.RunIdentity] = None) -> None:
+        """chown a run-level path to the step identity; failure does not block (the step's
+        own preflight/guard reports the real permission problem)."""
+        ident = identity or self._legacy_identity()
+        if ident is None:
+            return
+        try:
+            hostenv.chown(path, user=ident.uid, group=ident.gid)
+        except (OSError, LookupError) as exc:
+            _log.warning("chown %s -> %s(%s) failed: %s", path, ident.user, ident.uid, exc)
+
+    def _ensure_workspace(self, workspace: Path, shallow: bool = False,
+                          identity: Optional[runuser.RunIdentity] = None) -> None:
         """Make sure the workspace and everything left in it belongs to the run user.
 
         `_prepare` only chowns the fresh, empty directory. A rerun reuses the workspace from
@@ -596,26 +689,15 @@ class Engine:
         restart and resumed runs never went through `_prepare`/`_rerun`).
         """
         workspace.mkdir(parents=True, exist_ok=True)
-        if not self._run_user:
+        ident = identity or self._legacy_identity()
+        if ident is None:
             return
-        self._chown(workspace)
-        try:
-            import pwd
-
-            uid = pwd.getpwnam(self._run_user).pw_uid
-        except (KeyError, ImportError):
-            return
-        gid: Optional[int] = None
-        if self._run_group:
-            try:
-                import grp
-
-                gid = grp.getgrnam(self._run_group).gr_gid
-            except (KeyError, ImportError):
-                gid = None
+        self._chown(workspace, ident)
+        uid = ident.uid
+        gid: Optional[int] = ident.gid
 
         def _owned(st: os.stat_result) -> bool:
-            return st.st_uid == uid and (gid is None or st.st_gid == gid)
+            return st.st_uid == uid and st.st_gid == gid
 
         if shallow:
             try:
@@ -631,7 +713,7 @@ class Engine:
                     if _owned(st):
                         continue
                     if entry.is_dir(follow_symlinks=False):
-                        self._ensure_workspace(Path(entry.path))
+                        self._ensure_workspace(Path(entry.path), identity=ident)
                     else:
                         os.chown(entry.path, uid, gid if gid is not None else -1)
                 except OSError:
@@ -655,7 +737,7 @@ class Engine:
                     failures += 1
         if failures:
             _log.warning("could not hand %d workspace entries to %s",
-                         failures, self._run_user)
+                         failures, ident.user)
 
     def _next_seq(self, run_id: str, n: int = 1) -> int:
         """Allocate n contiguous context sequence numbers for a run, returning the first."""
@@ -1380,10 +1462,19 @@ class Engine:
         workspace.mkdir(parents=True, exist_ok=True)
         artifacts = Path(settings.artifacts_dir(run_id))
         artifacts.mkdir(parents=True, exist_ok=True)
-        if self._run_user:
-            self._ensure_workspace(workspace)
+        try:
+            identity = self._identity_for_run(run_id)
+        except Exception as exc:  # noqa: BLE001 - preflight error, fail before any step
+            return str(exc)
+        if identity is not None:
+            self._ensure_workspace(workspace, identity=identity)
             self._handed_over.add(str(workspace))
-            self._chown(artifacts)
+            self._chown(artifacts, identity)
+            if identity.is_app:
+                try:
+                    os.chmod(artifacts, 0o700)
+                except OSError:
+                    pass
 
         self._ensure_seq(run_id)
         self._run_workflows[run_id] = wf
@@ -1404,7 +1495,8 @@ class Engine:
         variables.update(params)
         variables.update(self._builtin_vars(run_id, wf, params, workspace, settings,
                                             now=started))
-        tools, tool_error = self._resolve_tools(wf, variables)
+        tools, tool_error = self._resolve_tools(
+            wf, variables, run_user=identity.user if identity is not None else "")
         if tool_error:
             return tool_error
         if tools:
@@ -1792,6 +1884,7 @@ class Engine:
                     str(workspace), prefix=stage.name, repos=self.repos, settings=self.settings,
                     capture={reports_mod.FILENAME: reports_mod.MAX_FILE_BYTES}, labels=labels,
                 )
+                self._harden_artifacts(run_id, saved)
             except (artifacts_mod.ArtifactSecretError, artifacts_mod.ArtifactPathError) as exc:
                 # The stage has already reached its verdict; refusing the copies and saying so
                 # is the right blast radius here. A step-level declaration fails the step.
@@ -2062,8 +2155,14 @@ class Engine:
         # A rerun reuses the previous attempt's workspace. If that attempt ran before the
         # privilege drop was enabled (or under another run user), the tree is not owned by the
         # account the steps run as; hand it over before running anything.
-        self._ensure_workspace(workspace)
-        self._handed_over.add(str(workspace))
+        try:
+            identity = self._identity_for_run(run_id)
+        except Exception as exc:  # noqa: BLE001
+            _abort(str(exc))
+            return
+        if identity is not None:
+            self._ensure_workspace(workspace, identity=identity)
+            self._handed_over.add(str(workspace))
 
         missing_stages = sorted(st for st in by_stage if st not in db_stages)
         if missing_stages:
@@ -2127,7 +2226,8 @@ class Engine:
         # A rerun is a new execution against whatever this runner looks like today, so the
         # `tools:` block is resolved again and checked strictly here rather than trusted from
         # the first attempt (`_rerun_variables` only fills the variable table).
-        tools, tool_error = self._resolve_tools(wf, variables)
+        tools, tool_error = self._resolve_tools(
+            wf, variables, run_user=identity.user if identity is not None else "")
         variables["tools"] = tools
 
         cred_error = self._preflight_credentials(run_id, wf)
@@ -2276,6 +2376,7 @@ class Engine:
                         # artifacts dir is node-local -- a different instance could not read it.
                         capture={reports_mod.FILENAME: reports_mod.MAX_FILE_BYTES}, labels=labels,
                     )
+                    self._harden_artifacts(run_id, saved)
                 except artifacts_mod.ArtifactSecretError as exc:
                     logstore.append(run_id, "error", str(exc), stage=stage.name)
                     saved = []
@@ -2412,7 +2513,8 @@ class Engine:
         # Re-resolved rather than copied from the first execution: a rerun is a new execution
         # and the runner may have changed. A broken declaration yields `{}` here; the rerun
         # entry point checks it strictly before advancing any stage.
-        tools, _error = self._resolve_tools(wf, variables)
+        tools, _error = self._resolve_tools(
+            wf, variables, run_user=self._run_user or "")
         variables["tools"] = tools
         return variables
 
@@ -2769,21 +2871,32 @@ class Engine:
                   wf: Optional[Workflow] = None,
                   wf_user_creds: Optional[List[str]] = None) -> StepResult:
         step_id = f"{stage_id}-{position}-{step.name}"
+        try:
+            identity = self._identity_for_run(run_id)
+        except Exception as exc:  # noqa: BLE001 - fail the step closed, never fall back
+            message = f"execution identity unavailable: {exc}"
+            logstore.append(run_id, "error", f"step [{step.name}] failed: {message}",
+                            stage=stage.name, step=step.name)
+            self._update_step(run_id, stage_id, step_id, status="failed",
+                              finished_at=_now(), message=message[:500])
+            res = StepResult("failed")
+            res.ctx = self._ctx_payload(step, "failed", None, run_id)
+            return res
         # Cheap safety net before every attempt: a workspace re-created by another code path,
         # left over from an earlier run user, or resumed without passing _prepare / _rerun
         # (restart recovery, approval resume) must not surface as Permission denied on a
         # step's first write. The root plus its direct children are checked; a mismatch in a
         # child (e.g. a root-owned `jenkins/`) is handed over recursively.
-        if self._run_user:
+        if identity is not None:
             # Once per process per workspace do the full recursive sweep (a tree can hold
             # root-owned files inside a directory that is already runner-owned); inside a
             # running step loop the cheap top-level scan is enough and avoids walking a large
             # checkout on every step.
             key = str(workspace)
             if key in self._handed_over:
-                self._ensure_workspace(workspace, shallow=True)
+                self._ensure_workspace(workspace, shallow=True, identity=identity)
             else:
-                self._ensure_workspace(workspace)
+                self._ensure_workspace(workspace, identity=identity)
                 self._handed_over.add(key)
         if wf is None:
             wf = self._run_workflows.get(run_id)
@@ -3029,8 +3142,11 @@ class Engine:
                     step=step.name,
                     variables=step_vars,
                     secrets=list(resolved.secrets) if resolved else [],
-                    run_user=self._run_user,
-                    run_group=self._run_group,
+                    run_user=identity.user if identity is not None else "",
+                    run_group=identity.group if identity is not None else "",
+                    run_uid=identity.uid if identity is not None else None,
+                    run_gid=identity.gid if identity is not None else None,
+                    run_groups=list(identity.groups) if identity is not None else None,
                     context_bundle=bundle,
                     on_line=lambda stream, line, _s=stage.name, _n=step.name: self._on_line(
                         run_id, _s, _n, stream, line),
@@ -3160,7 +3276,11 @@ class Engine:
         params = {k: v for k, v in (variables or {}).items()
                   if k not in wf_vars and k not in BUILTIN_KEYS}
         credentials = dict(resolved.cred) if (resolved and resolved.cred) else None
-        owner = (self._run_user, self._run_group) if self._run_user else None
+        try:
+            ident = self._identity_for_run(run_id)
+        except Exception:  # noqa: BLE001 - the step path reports identity errors itself
+            ident = self._legacy_identity()
+        owner = (ident.uid, ident.gid) if ident is not None else None
         # Named artifacts live in the variable table (`variables["artifacts"]`), while `view`
         # can lag a layer behind. Overlay the current map so the SDK's `clearflight.artifacts`
         # matches `{{ artifacts.<stage>.<label> }}` in the same step.
@@ -3528,8 +3648,8 @@ class Engine:
                 out.append(n)
         return out
 
-    def _resolve_tools(self, wf: Workflow, variables: Dict[str, Any]
-                       ) -> Tuple[Dict[str, str], str]:
+    def _resolve_tools(self, wf: Workflow, variables: Dict[str, Any],
+                       run_user: Optional[str] = None) -> Tuple[Dict[str, str], str]:
         """Render and check the workflow's `tools:` block; returns (paths, error).
 
         Runs before the first step on purpose. A declared tool is a promise about this host,
@@ -3555,7 +3675,8 @@ class Engine:
             if shape:
                 problems.append(shape)
                 continue
-            why = toolchain.check_executable(value, self._run_user or "")
+            why = toolchain.check_executable(
+                value, run_user if run_user is not None else (self._run_user or ""))
             if why:
                 problems.append(f"tools.{name} = {value} {why}")
                 continue
@@ -3656,14 +3777,24 @@ class Engine:
                                       application_id=self._run_application(run_id),
                                       user_names=personal, user_id=actor_id,
                                       user_label=self._user_label(actor, actor_id))
-        if resolved.files and self._run_user:
+        try:
+            cred_identity = self._identity_for_run(run_id)
+        except Exception:  # noqa: BLE001 - resolved again (and fails the step) at execution
+            cred_identity = self._legacy_identity()
+        if resolved.files and cred_identity is not None:
             # Credential files are 0600 and created by the service process (root), while the
-            # privilege-dropped step runs as clearflight-runner — without chown, the files pointed at by
+            # privilege-dropped step runs as another identity — without chown, the files pointed at by
             # CLEARFLIGHT_CRED_FILE_* cannot be opened at all. Used only by this run, readable only by
-            # the run user (0600 + owner switched to the runner).
+            # the run identity (0600 + owner switched to that uid).
             for path in resolved.files.values():
-                self._chown(Path(path))
-            self._chown(Path(self.settings.credentials_dir(run_id)))
+                self._chown(Path(path), cred_identity)
+            cred_dir = Path(self.settings.credentials_dir(run_id))
+            self._chown(cred_dir, cred_identity)
+            if cred_identity.is_app:
+                try:
+                    os.chmod(cred_dir, 0o700)
+                except OSError:
+                    pass
         if resolved.warnings:
             for w in resolved.warnings:
                 logstore.append(run_id, "warn", w)
@@ -3720,6 +3851,46 @@ class Engine:
         res.ctx = self._ctx_payload(step, "failed", result, run_id)
         return res
 
+    def _harden_artifacts(self, run_id: str, records: List[Dict[str, Any]]) -> None:
+        """Keep collected artifact bytes inside this run's application.
+
+        The collector copies as root with `copy2`, preserving the workspace file's mode -- a
+        0644 file under a traversable directory is readable by every other UID. Hand the
+        copies to the run identity and make directories/files owner-only; the service still
+        reads them as root (API preview, artifact broker, UI export).
+        """
+        if not records:
+            return
+        try:
+            identity = self._identity_for_run(run_id)
+        except Exception:  # noqa: BLE001 - collection already succeeded; do not crash
+            return
+        if identity is None or not identity.is_app:
+            return
+        base = Path(self.settings.artifacts_dir(run_id))
+        dirs: Set[Path] = set()
+        for rec in records:
+            rel = str(rec.get("rel_path") or "")
+            if not rel:
+                continue
+            path = base / rel
+            try:
+                if path.exists():
+                    os.chmod(path, 0o600)
+                    hostenv.chown(path, user=identity.uid, group=identity.gid)
+            except OSError as exc:
+                _log.warning("cannot restrict artifact %s: %s", path, exc)
+            parent = path.parent
+            while parent != base and base in parent.parents:
+                dirs.add(parent)
+                parent = parent.parent
+        for directory in sorted(dirs, key=lambda p: len(p.parts)):
+            try:
+                os.chmod(directory, 0o700)
+                hostenv.chown(directory, user=identity.uid, group=identity.gid)
+            except OSError:
+                continue
+
     def _finish_step_artifacts(self, run_id: str, stage_id: str, step_id: str, step: Step,
                                stage: Stage, variables: Dict[str, Any],
                                workspace: Path) -> Dict[str, List[str]]:
@@ -3742,6 +3913,7 @@ class Engine:
                 repos=self.repos, settings=self.settings,
                 capture={reports_mod.FILENAME: reports_mod.MAX_FILE_BYTES}, labels=labels,
             )
+            self._harden_artifacts(run_id, saved)
             for rec in saved:
                 events.emit(run_id, "artifact", artifact=rec)
                 if rec.get("label"):

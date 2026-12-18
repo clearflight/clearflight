@@ -87,6 +87,8 @@ class TestSchema(_Case):
         "ix_runs_app_seq",
         # m0005: "which components follow this template" -- the usage count and the impact check
         "idx_component_templates_app", "idx_components_template",
+        # m0012: one execution UID per application
+        "ux_applications_runner_uid",
     }
 
     def test_builds_current_schema_from_empty_db(self):
@@ -110,6 +112,8 @@ class TestSchema(_Case):
             self.assertIn("scm_credential", app_cols)
             self.assertNotIn("workflow_credential", app_cols,
                              "m0010 must rename workflow_credential to scm_credential")
+            self.assertIn("runner_uid", app_cols,
+                          "m0012 must add the per-application execution UID")
 
             tables = {r["table_name"] for r in conn.execute(
                 "SELECT table_name FROM information_schema.tables"

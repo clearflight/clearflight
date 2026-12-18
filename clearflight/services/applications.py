@@ -282,6 +282,15 @@ class ApplicationService:
                    self.repos.runs.page(limit=10000, application_id=app_id)["items"]]
         removed = self.repos.applications.purge(app_id)
         self._remove_directories(app_id, run_ids)
+        # Per-application UID accounts are local to each host and their UID is never reused;
+        # removing the account here only keeps /etc/passwd tidy (best effort, root only).
+        try:
+            from ..core.runuser import remove_app_user
+
+            remove_app_user(app_id, app.get("runner_uid"), self.settings)
+        except Exception as exc:  # noqa: BLE001 - cleanup must not fail the delete
+            _log.warning("Could not remove execution account for application %s: %s",
+                         app_id, exc)
         self.repos.audit.record(
             action="application.delete", actor=actor, request_id=request_id,
             target_type="application", target_id=app_id, application_id=app_id,

@@ -231,8 +231,8 @@ def reset_cache() -> None:
 
 # ---------------------------------------------------------------- secrets on disk
 #
-# config.yaml is read by the service (root) but it lives in a directory the sandbox user
-# (`clearflight-runner`) can also read. A `password:` or a connection string with an embedded
+# config.yaml is read by the service (root) but it lives in a directory the step accounts
+# (per-app UIDs in the `clearflight-runner` runtime group) can also read. A `password:` or a connection string with an embedded
 # password in a 0644 file is therefore readable by every step -- including a step that only
 # runs `cat config.yaml`. The file itself is the right place for non-secret settings; secrets
 # belong in the 0600 environment file (`/etc/clearflight/env`). We cannot move a value the user
@@ -329,7 +329,7 @@ def harden_secrets() -> List[str]:
         return [
             f"{path} contains secret values ({shown}) and is readable by group/other "
             f"(mode {mode:04o}); tightening it to 0600 failed ({exc}). Steps run as "
-            f"clearflight-runner and can read this file -- move the values to CLEARFLIGHT_* "
+            f"step accounts (the clearflight-runner runtime group) and can read this file -- move the values to CLEARFLIGHT_* "
             f"environment variables or fix the mount/permissions."
         ]
     _log.info("config file %s contains secret values (%s); mode %04o -> 0600",

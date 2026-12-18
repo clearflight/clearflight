@@ -37,7 +37,7 @@ What the script does:
 | 1 | Install the system dependencies (python3 + venv, rsync, curl) |
 | 2 | rsync the code to `/opt/clearflight` (excluding `var/`, logs, `.venv`) |
 | 3 | Create the venv and install `requirements.txt` |
-| 4 | Create `/var/lib/clearflight` (0750), create the execution user `clearflight-runner`, write `/etc/clearflight/env` (0600) and generate its two keys with `deploy/gen_keys.py` |
+| 4 | Create `/var/lib/clearflight` (0750), create the shared runtime group/user `clearflight-runner` (per-application accounts `cf-<app_id>` are created lazily on first run), write `/etc/clearflight/env` (0600) and generate its two keys with `deploy/gen_keys.py` |
 | 5 | Install `clearflight.service` and `enable` it |
 | 6 | Start it and poll `/api/v1/system/health` until it reports healthy |
 
@@ -171,8 +171,8 @@ tokens.
 
 ### Why the service runs as root
 
-A step has to `setuid` down to `clearflight-runner` before it executes, and the run directory has to
-be chowned to that user. Started as an ordinary user, `CLEARFLIGHT_DEMOTE` silently stops applying —
+A step has to `setuid` down to the application's UID (`cf-<app_id>`) before it executes, and the run
+directory has to be chowned to that account. Started as an ordinary user, `CLEARFLIGHT_DEMOTE` silently stops applying —
 and then a workflow is arbitrary command execution as the service user, which is not acceptable in
 production. The HTTP interface itself needs no root.
 
@@ -270,8 +270,8 @@ life), and it can be rotated without touching the database.
 | The page opens but the data never refreshes | Did the proxy turn `proxy_buffering` off for `/events` |
 | Every request is 429 | `CLEARFLIGHT_TRUST_PROXY=1` is not set behind the proxy, so rate limiting counts everything as one IP |
 | A step reports permission denied | The execution user and directory ownership: `ls -ld /var/lib/clearflight`; `CLEARFLIGHT_DEMOTE=false` is for debugging only |
-| A custom module fails with "Permission denied" | The step user cannot read the file or traverse a directory above it: `runuser -u clearflight-runner -- test -r /opt/clearflight/modules/<name>.py`. The module *list* in the UI is read by the root service, so it still looks healthy — `chown -R root:clearflight-runner /opt/clearflight/modules && chmod -R u=rwX,g=rX,o= /opt/clearflight/modules && chmod 750 /opt/clearflight` |
-| A custom module fails with `[Errno 13] Permission denied: '/opt/clearflight/.venv/bin/python'` | Python modules run on the service venv, and the step user cannot reach it: `runuser -u clearflight-runner -- /opt/clearflight/.venv/bin/python -c 'import sys'`. Fix with `chown -R root:clearflight-runner /opt/clearflight/.venv && chmod -R u=rwX,g=rX,o= /opt/clearflight/.venv` (recursion does not follow the venv's python symlink, so the system interpreter keeps its own mode) |
+| A custom module fails with "Permission denied" | The application account (`cf-<app_id>`, a member of the `clearflight-runner` runtime group) cannot read the file or traverse a directory above it: `runuser -u cf-<app_id> -- test -r /opt/clearflight/modules/<name>.py`. The module *list* in the UI is read by the root service, so it still looks healthy — `chown -R root:clearflight-runner /opt/clearflight/modules && chmod -R u=rwX,g=rX,o= /opt/clearflight/modules && chmod 750 /opt/clearflight` |
+| A custom module fails with `[Errno 13] Permission denied: '/opt/clearflight/.venv/bin/python'` | Python modules run on the service venv, and the step user cannot reach it: `runuser -u cf-<app_id> -- /opt/clearflight/.venv/bin/python -c 'import sys'`. Fix with `chown -R root:clearflight-runner /opt/clearflight/.venv && chmod -R u=rwX,g=rX,o= /opt/clearflight/.venv` (recursion does not follow the venv's python symlink, so the system interpreter keeps its own mode) |
 | No credential can be decrypted | `CLEARFLIGHT_SECRET_KEY` changed or was lost — use the one from the backup |
 | A client token works on one replica and 401s on another | `CLEARFLIGHT_CLIENT_TOKEN_KEY` is unset or differs: each instance generated its own (`settings.client_token_key_source` shows `generated`) |
 | Schedules never fire | Is `CLEARFLIGHT_SCHEDULER_ENABLED` true; check the effective settings on the System page |

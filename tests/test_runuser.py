@@ -83,6 +83,9 @@ def _settings(run_user: str, backend: str = "local") -> Settings:
         log_dir=tmp / "logs",
         demote=True,  # overrides CLEARFLIGHT_DEMOTE=false from _harness
         run_user=run_user,
+        # These cases pin the legacy single-run-user behaviour; per-application UID
+        # isolation has its own file (test_app_uid_isolation.py).
+        app_uid_isolation=False,
         configure_sudo=False,  # sudo escalation forbidden by default
         backend=backend,
         cleanup_enabled=False,
@@ -446,8 +449,16 @@ class TestRunUser(unittest.TestCase):
                 self.assertEqual(row["status"], "success", row.get("message"))
                 self.assertEqual(log.stat().st_uid, uid)
                 self.assertEqual(report.stat().st_uid, uid)
-                self.assertEqual({r["label"] for r in repos.artifacts.list_by_run(run["id"])},
-                                 {"console", "status"})
+                # Artifacts are collected just after the step row turns success; wait for the
+                # rows instead of racing the collector.
+                labels = set()
+                deadline = time.time() + 10
+                while time.time() < deadline:
+                    labels = {r["label"] for r in repos.artifacts.list_by_run(run["id"])}
+                    if labels == {"console", "status"}:
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(labels, {"console", "status"})
             finally:
                 engine.shutdown()
 

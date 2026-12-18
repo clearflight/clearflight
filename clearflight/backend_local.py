@@ -90,6 +90,13 @@ class ExecContext:
     # Privilege drop: when set the child runs as that user/group (local backend uses subprocess user=/group=)
     run_user: str = ""
     run_group: str = ""
+    # Per-application identity: numeric ids override the name lookup above and pin the
+    # supplementary group list to `run_groups` (the shared runtime group only). Passing a
+    # name would inherit whatever /etc/group says for that account; an explicit list keeps
+    # the step out of docker/libvirt/disk even if someone adds the account there by hand.
+    run_uid: Optional[int] = None
+    run_gid: Optional[int] = None
+    run_groups: Optional[List[int]] = None
     # Per-step context bundle for modules that declare `x-clearflight-context` (af/script_context.py).
     # Opaque to the backends: they only refresh it before each task launch.
     context_bundle: Any = None
@@ -97,6 +104,11 @@ class ExecContext:
     def demote_kwargs(self) -> Dict[str, Any]:
         """Privilege-drop kwargs (non-empty only when the drop is enabled), reused by subprocess.Popen/run."""
         kw: Dict[str, Any] = {}
+        if self.run_uid is not None:
+            kw["user"] = int(self.run_uid)
+            kw["group"] = int(self.run_gid if self.run_gid is not None else self.run_uid)
+            kw["extra_groups"] = [int(g) for g in (self.run_groups or [])]
+            return kw
         if self.run_user:
             kw["user"] = self.run_user
             if self.run_group:

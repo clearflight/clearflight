@@ -161,11 +161,12 @@ A few hard rules:
 - Relative paths resolve against **the directory containing config.yaml**, so moving the project needs no
   path edits
 
-**Do not put configuration containing passwords in this file.** Step subprocesses run as
-`clearflight-runner`, which can read a default 0644 `config.yaml` — one line of
-`url: postgresql://user:pass@host/db` hands the database password to every workflow. Put those in a 0600
-environment file instead (the installer generates `/etc/clearflight/env`): `CLEARFLIGHT_DB_URL` /
-`CLEARFLIGHT_NOTIFY_SMTP_PASSWORD` / `CLEARFLIGHT_AUTH_TOKEN`.
+**Do not put configuration containing passwords in this file.** Step subprocesses run under
+per-application UIDs that share the `clearflight-runner` runtime group, and that group can read a
+default 0644 `config.yaml` — one line of `url: postgresql://user:pass@host/db` hands the database
+password to every workflow. Put those in a 0600 environment file instead (the installer generates
+`/etc/clearflight/env`): `CLEARFLIGHT_DB_URL` / `CLEARFLIGHT_NOTIFY_SMTP_PASSWORD` /
+`CLEARFLIGHT_AUTH_TOKEN`.
 
 If one has already been written in, since 2.16.7 startup inspects keys such as `database.url` (a
 connection string with a password), `notify.smtp.password`, and `security.auth_token`: when the file is
@@ -184,6 +185,9 @@ UI (`#/control`, `#/users`); putting them in a file would create two sources of 
 | Variable | Default | Meaning |
 |---|---|---|
 | `CLEARFLIGHT_BACKEND` | `auto` | `auto` / `ansible` / `local` |
+| `CLEARFLIGHT_DEMOTE` | `true` | Drop step privileges to non-root accounts (needs service started as root) |
+| `CLEARFLIGHT_APP_UID_ISOLATION` | `true` | One database-assigned UID per application (`cf-<app_id>`); `false` runs every step as `CLEARFLIGHT_RUN_USER` |
+| `CLEARFLIGHT_APP_UID_MIN` / `_MAX` | `2000000` / `2999999` | Range for application UIDs (fresh database only; existing allocations are kept) |
 | `CLEARFLIGHT_DATA_DIR` | `<root>/var` | Run data, logs, artifacts (the database is PostgreSQL) |
 | `CLEARFLIGHT_WORKFLOW_DIRS` | `<root>/examples` | Workflow scan directories (comma separated). Once an application sets `workflow_repo`, its directory becomes the git checkout |
 | `CLEARFLIGHT_WORKFLOW_SYNC_TIMEOUT` | `300` | Timeout for a single clone/fetch of a workflow repository (seconds) |

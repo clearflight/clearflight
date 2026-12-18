@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from typing import Optional
+from typing import Optional, Union
 
 IS_WINDOWS = os.name == "nt"
 IS_POSIX = not IS_WINDOWS
@@ -38,8 +38,8 @@ def can_demote() -> bool:
     return IS_POSIX and is_root()
 
 
-def chown(path: "os.PathLike[str] | str", user: Optional[str] = None,
-          group: Optional[str] = None) -> None:
+def chown(path: "os.PathLike[str] | str", user: Optional[Union[str, int]] = None,
+          group: Optional[Union[str, int]] = None) -> None:
     """Change ownership, or do nothing where the concept does not exist.
 
     `shutil.chown` is Unix-only and is not even an attribute on Windows, so a `try/except

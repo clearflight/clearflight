@@ -175,6 +175,22 @@ class Settings:
         "execution.run_user", "CLEARFLIGHT_RUN_USER", "clearflight-runner"))
     run_group: str = field(default_factory=lambda: cf.as_str(
         "execution.run_group", "CLEARFLIGHT_RUN_GROUP", ""))
+    # Per-application UID: each application gets a database-assigned system account
+    # (`cf-<app_id>`, UID 2,000,000-2,999,999) and its steps run as that UID. Workspaces,
+    # artifacts and temporary credentials stay owned by the application's UID, so another
+    # application cannot read them. Same-app concurrent runs still share one UID; this is
+    # tenant isolation, not a sandbox. `run_user` remains the shared read-only runtime group
+    # (`/opt/clearflight`, modules, .venv) and the fallback identity when this is false.
+    app_uid_isolation: bool = field(default_factory=lambda: cf.as_bool(
+        "execution.app_uid_isolation", "CLEARFLIGHT_APP_UID_ISOLATION", True))
+    # UID range for per-application accounts. The defaults avoid system accounts and normal
+    # login users and fit signed 32-bit ids; the database sequence created by migration 0012
+    # uses these values on a fresh database. Change only before first start (or recreate the
+    # sequence) -- existing accounts keep their allocated UID.
+    app_uid_min: int = field(default_factory=lambda: cf.as_int(
+        "execution.app_uid_min", "CLEARFLIGHT_APP_UID_MIN", 2_000_000))
+    app_uid_max: int = field(default_factory=lambda: cf.as_int(
+        "execution.app_uid_max", "CLEARFLIGHT_APP_UID_MAX", 2_999_999))
     # Whether to write /etc/sudoers.d NOPASSWD for the demoted user. Default
     # false: sudo privilege escalation is disallowed.
     configure_sudo: bool = field(default_factory=lambda: cf.as_bool(

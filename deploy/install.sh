@@ -136,8 +136,7 @@ fi
 # What the *step* user can reach. Steps do not run as root (privilege drop), so four things
 # that "work in my shell" fail silently in a step -- each one only shows up as a non-zero exit
 # code from a shell module, with no hint about permissions:
-#   - docker.sock is root:docker 0660, so a deploy step gets "permission denied" unless the user
-#     is in the docker group;
+#   - docker.sock is root:docker 0660; it is deliberately NOT granted (see the note below);
 #   - the demo project lives under the app dir, and `mvn package` writes target/ -- owner is root;
 #   - a shared Maven repo (/tmp/clearflight-demo-m2 in the example workflow) must be writable, or
 #     every run re-downloads into a read-only directory;
@@ -156,9 +155,9 @@ fi
 # `python3 /opt/clearflight/modules/x.py` works for anybody with `r`, exec bit or not. That is
 # not a privilege escalation (no setuid, and the module runs as whoever started it), but there
 # is no reason to hand out the code either. Writer stays root: the group gets `rX`, never `w`.
-if getent group docker >/dev/null 2>&1; then
-  usermod -aG docker "$RUN_USER" && log "    added $RUN_USER to the docker group"
-fi
+# No automatic docker-group membership: on a host with docker.sock that is equivalent to
+# root (mount the host filesystem, read anything), and every step would inherit it. If a
+# workflow really has to talk to docker, add a dedicated account/group deliberately.
 RUN_GID="$(id -g "$RUN_USER")"
 # Steps run as $RUN_USER and chdir into workspaces under $DATA_DIR, so the run group needs
 # traverse (x) on the data dir *and on every parent below it*: workspaces/, runs/ and logs/ are
@@ -166,12 +165,16 @@ RUN_GID="$(id -g "$RUN_USER")"
 # runner-owned workspace then still fails with `Permission denied: .../<run>/jenkins` because
 # the runner cannot enter workspaces/. All four stay root-owned and 0750 (root + run group);
 # nobody else can enter and the runner gets no write access to the parents.
-for _d in "$DATA_DIR" "$DATA_DIR/logs" "$DATA_DIR/runs" "$DATA_DIR/workspaces"; do
+for _d in "$DATA_DIR" "$DATA_DIR/logs" "$DATA_DIR/runs" "$DATA_DIR/workspaces" "$DATA_DIR/app-home"; do
+  mkdir -p "$_d"
   chown root:"$RUN_GID" "$_d"
   chmod 750 "$_d"
 done
 chown root:"$RUN_GID" "$APP_DIR"
 chmod 750 "$APP_DIR"          # root + the step user; nobody else may even traverse it
+# The service (root) reads config.yaml; step accounts have no business reading it even if a
+# future edit puts a secret in it.
+[[ -f "$APP_DIR/config.yaml" ]] && chmod 600 "$APP_DIR/config.yaml"
 if [[ -d "$APP_DIR/modules" ]]; then
   chown -R root:"$RUN_GID" "$APP_DIR/modules"
   chmod -R u=rwX,g=rX,o= "$APP_DIR/modules"
@@ -199,7 +202,8 @@ fi
 [[ -d "$APP_DIR/demo" ]] && chown -R "$RUN_USER":"$RUN_USER" "$APP_DIR/demo"
 M2_SHARED="${CLEARFLIGHT_DEMO_M2:-/tmp/clearflight-demo-m2}"
 mkdir -p "$M2_SHARED" && chown "$RUN_USER":"$RUN_USER" "$M2_SHARED" \
-  && log "    Maven cache $M2_SHARED owned by $RUN_USER"
+  && chmod 2775 "$M2_SHARED" \
+  && log "    Maven cache $M2_SHARED owned by $RUN_USER (group-writable for per-app accounts)"
 
 # PostgreSQL: start the local cluster and make sure the role and database exist. A managed
 # server is equally fine -- then skip this by setting CLEARFLIGHT_DB_URL yourself and leaving the
@@ -256,8 +260,11 @@ ${DB_URL:+CLEARFLIGHT_DB_URL=$DB_URL}
 # Execution backend: auto (default, prefers ansible) / ansible / local
 CLEARFLIGHT_BACKEND=auto
 
-# Privilege drop: steps run as $RUN_USER (needs the service started as root)
+# Privilege drop: steps run under a non-root identity (needs the service started as root)
 CLEARFLIGHT_DEMOTE=true
+# One UID per application (database-assigned 2,000,000-2,999,999, account cf-<app_id>).
+# $RUN_USER remains the shared read-only runtime group and the fallback when this is false.
+CLEARFLIGHT_APP_UID_ISOLATION=true
 
 # Schedule scheduler: enable on only one instance when running multiple replicas
 CLEARFLIGHT_SCHEDULER_ENABLED=true

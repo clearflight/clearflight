@@ -106,6 +106,15 @@ execution:
   demote: true
   run_user: clearflight-runner
   run_group: ""
+  # One UID per application (database-assigned, 2,000,000-2,999,999): steps of application A
+  # cannot read application B's workspace, artifacts or temporary credentials. Same-application
+  # runs still share a UID. `run_user` above stays as the shared read-only runtime group (the
+  # code, modules and venv under the app dir) and as the fallback identity when this is off.
+  app_uid_isolation: true
+  # Range the database allocates application UIDs from (migration 0012 creates the sequence;
+  # defaults fit normal Linux hosts and signed 32-bit ids). Change before first start only.
+  # app_uid_min: 2000000
+  # app_uid_max: 2999999
   # Write a NOPASSWD sudoers entry for the demoted user. Off by default — allowing sudo gives up
   # the point of dropping privileges
   run_sudo: false
