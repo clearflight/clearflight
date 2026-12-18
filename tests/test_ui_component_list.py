@@ -197,6 +197,26 @@ class TestComponentListColumns(unittest.TestCase):
         finally:
             pg.close()
 
+    def test_export_all_components_from_toolbar(self):
+        """The Export button downloads every component; choosing CSV gives the CSV file."""
+        pg, errs = self._page()
+        try:
+            pg.click("button[data-role='export-components']")
+            pg.wait_for_selector(".modal", timeout=8000)
+            pg.locator(".modal label", has_text="CSV").locator("input").check()
+            with pg.expect_download(timeout=15000) as dl:
+                pg.locator(".modal button", has_text="导出").last.click()
+            download = dl.value
+            self.assertTrue(download.suggested_filename.endswith(".csv"),
+                            f"unexpected file name: {download.suggested_filename}")
+            body = Path(download.path()).read_text(encoding="utf-8-sig")
+            self.assertIn("name,display,description", body.splitlines()[0])
+            self.assertIn("col-alpha", body)
+            self.assertIn("col-beta", body)
+            self.assertEqual(errs, [], f"the page logged errors: {errs}")
+        finally:
+            pg.close()
+
     def test_the_last_column_cannot_be_turned_off(self):
         """A table with no columns is not a preference: the picker disables the last one."""
         pg, _ = self._page()

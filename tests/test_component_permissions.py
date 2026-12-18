@@ -10,6 +10,8 @@ anonymous access on an empty database.
 """
 from __future__ import annotations
 
+import csv
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -126,6 +128,40 @@ class TestComponentWritePermission(unittest.TestCase):
         r = self.client.get("/api/v1/components", headers=self.dev)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn("perm-comp", [c["name"] for c in r.json()])
+
+    def test_export_all_components_json(self):
+        """Export is read-only, so a member may download every component with all its fields."""
+        r = self.client.get("/api/v1/components/export", headers=self.dev)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.headers["content-type"].startswith("application/json"))
+        self.assertIn("components-default.json", r.headers["content-disposition"])
+        body = r.json()
+        self.assertEqual(body["count"], len(body["components"]))
+        self.assertEqual(body["application_id"], "default")
+        self.assertIn("exported_at", body)
+        row = next(c for c in body["components"] if c["name"] == "perm-comp")
+        for key in ("display", "description", "repo", "branch", "owner", "tags",
+                    "default_version", "last_version", "next_version", "build_file",
+                    "template", "custom", "pipelines", "last_release"):
+            self.assertIn(key, row)
+
+    def test_export_all_components_csv(self):
+        r = self.client.get("/api/v1/components/export?format=csv", headers=self.dev)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.headers["content-type"].startswith("text/csv"))
+        self.assertIn("components-default.csv", r.headers["content-disposition"])
+        text = r.text.lstrip("\ufeff")
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertIn("perm-comp", [row["name"] for row in rows])
+        row = next(row for row in rows if row["name"] == "perm-comp")
+        self.assertEqual(row["owner"], "alice")
+        self.assertIn("name", row)
+        self.assertIn("pipelines", row)
+        self.assertIn("custom", row)
+
+    def test_export_rejects_unknown_format(self):
+        r = self.client.get("/api/v1/components/export?format=xml", headers=self.dev)
+        self.assertEqual(r.status_code, 422, r.text)
 
     # ---------------------------------------------------------------- allowed
 

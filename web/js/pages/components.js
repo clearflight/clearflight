@@ -254,6 +254,14 @@ function paint() {
       onclick: () => openCreateComponent(),
       title: t('Add a component'),
     }, t('+ New component'))] : []),
+    items.length
+      ? h('button.btn.btn--sm', {
+        type: 'button',
+        dataset: { role: 'export-components' },
+        title: t('Export all components'),
+        onclick: () => openExportDialog(),
+      }, t('Export'))
+      : null,
     h('button.btn.btn--sm', { onclick: () => load() }, t('Refresh')));
 
   const statsRow = h('div.stats',
@@ -773,6 +781,67 @@ async function exportComponentYaml(comp) {
     // Revoking in the same tick cancels the download in some browsers; one second is plenty
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast(t('Exported {p0}', { p0: `${comp.name}.yml` }), { kind: 'success' });
+  } catch (e) {
+    toast(e.message || t('Export failed'), { kind: 'error' });
+  }
+}
+
+/** Export every component of this application: choose JSON (full records) or CSV (spreadsheet). */
+function openExportDialog() {
+  const total = (state.components || []).length;
+  let format = 'json';
+  const body = h('div.stack',
+    h('div.subtle',
+      t('Export all {p0} components with their metadata, labels, custom values, pipeline bindings and versions.',
+        { p0: total })),
+    h('label.row', { style: { cursor: 'pointer', gap: '8px' } },
+      h('input', {
+        type: 'radio', name: 'component-export-format', value: 'json', checked: true,
+        onchange: () => { format = 'json'; },
+      }),
+      h('span', t('JSON — full component records'))),
+    h('label.row', { style: { cursor: 'pointer', gap: '8px' } },
+      h('input', {
+        type: 'radio', name: 'component-export-format', value: 'csv',
+        onchange: () => { format = 'csv'; },
+      }),
+      h('span', t('CSV — one row per component (opens in a spreadsheet)'))));
+  Modal({
+    title: t('Export components'),
+    body,
+    width: '460px',
+    actions: [
+      { label: t('Cancel'), onClick: ({ close }) => close() },
+      {
+        label: t('Export'), kind: 'primary', busyLabel: t('Exporting…'),
+        onClick: async ({ close }) => {
+          await downloadAllComponents(format);
+          close();
+        },
+      },
+    ],
+  });
+}
+
+/** Download all components as one file. `format` is 'json' or 'csv'. */
+async function downloadAllComponents(format) {
+  try {
+    const res = await api.exportComponents(format);
+    // JSON is parsed by the client; CSV arrives as plain text under `raw`.
+    const text = format === 'csv'
+      ? ((res && typeof res.raw === 'string') ? res.raw : '')
+      : JSON.stringify(res, null, 2);
+    const mime = format === 'csv'
+      ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8';
+    const app = state.applicationId || 'default';
+    const filename = `components-${app}.${format}`;
+    const url = URL.createObjectURL(new Blob([text], { type: mime }));
+    const a = h('a', { href: url, download: filename, style: { display: 'none' } });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(t('Exported {p0}', { p0: filename }), { kind: 'success' });
   } catch (e) {
     toast(e.message || t('Export failed'), { kind: 'error' });
   }

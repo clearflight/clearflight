@@ -266,6 +266,10 @@ export const api = {
   // text, so the generic parser hands it back as `{ raw }`
   exportComponent: (name) =>
     request('GET', `/components/${encodeURIComponent(name)}/yaml`),
+  // Export every component of the current application; `format` is 'json' (full records) or
+  // 'csv' (one row per component). JSON comes back parsed; CSV stays `{ raw }`.
+  exportComponents: (format) =>
+    request('GET', '/components/export', { query: { format: format || 'json' } }),
   // Delete a component; `force` is required when releases still reference it (409 otherwise)
   deleteComponent: (name, force) =>
     request('DELETE', `/components/${encodeURIComponent(name)}`,

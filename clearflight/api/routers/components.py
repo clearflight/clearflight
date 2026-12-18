@@ -16,10 +16,15 @@ no write mirrors back to disk; `GET /{name}/yaml` renders a row as yml text for 
 """
 from __future__ import annotations
 
-from typing import List
+import csv
+import io
+import json
+import re
+from datetime import datetime, timezone
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 
 from ...core.logging import get_logger
 from ...repositories import get_repositories
@@ -54,6 +59,42 @@ def list_components(
     svc: ComponentService = Depends(_svc),
 ) -> List[ComponentOut]:
     return [ComponentOut(**c) for c in svc.list(template=template)]
+
+
+#: Declared before `/{name}` (a static path must win over the parameterised one, as with /tags).
+@router.get("/export", summary="Export every component of this application (JSON or CSV)")
+def export_components(
+    fmt: str = Query("json", alias="format", pattern="^(json|csv)$",
+                     description="json (default, full component records) or csv (one row per component)"),
+    svc: ComponentService = Depends(_svc),
+) -> Response:
+    """Download every component of the current application with its full information.
+
+    JSON keeps the exact records returned by `GET /components` (metadata, tags, template
+    values, pipeline bindings, versions and last release) plus an application/export timestamp;
+    CSV flattens the same rows into one line per component for spreadsheets. Read-only, so any
+    member may call it — just like listing components.
+    """
+    items = svc.list()
+    app = re.sub(r"[^A-Za-z0-9._-]+", "-", svc.application_id or "default").strip("-") or "default"
+    if fmt == "csv":
+        # utf-8-sig: without the BOM Excel opens a UTF-8 CSV with mojibake for non-ASCII names
+        content = "\ufeff" + _components_csv(items)
+        media_type = "text/csv; charset=utf-8"
+        filename = f"components-{app}.csv"
+    else:
+        payload = {
+            "application_id": svc.application_id,
+            "exported_at": datetime.now(timezone.utc).replace(microsecond=0)
+            .isoformat().replace("+00:00", "Z"),
+            "count": len(items),
+            "components": items,
+        }
+        content = json.dumps(payload, ensure_ascii=False, indent=2)
+        media_type = "application/json; charset=utf-8"
+        filename = f"components-{app}.json"
+    return Response(content=content, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @router.post("", response_model=ComponentOut, status_code=201,
@@ -332,3 +373,51 @@ def next_version(
         default_version=hint["default_version"],
         pipelines=comp.get("pipelines") or [],
     )
+
+
+# Columns of the bulk CSV export, in reading order. Nested values (labels, custom fields,
+# pipeline bindings) are encoded as one cell each so the file stays one row per component.
+_CSV_COLUMNS = (
+    "name", "display", "description", "repo", "branch", "owner", "tags",
+    "default_version", "last_version", "next_version", "build_file", "template",
+    "custom", "pipelines", "last_release_status", "last_release_version",
+    "last_release_env", "last_release_at",
+)
+
+
+def _csv_cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return str(value)
+
+
+def _components_csv(items: List[Dict[str, Any]]) -> str:
+    buf = io.StringIO(newline="")
+    writer = csv.DictWriter(buf, fieldnames=list(_CSV_COLUMNS))
+    writer.writeheader()
+    for it in items:
+        last = it.get("last_release") or {}
+        tpl = it.get("template") or {}
+        writer.writerow({
+            "name": _csv_cell(it.get("name")),
+            "display": _csv_cell(it.get("display")),
+            "description": _csv_cell(it.get("description")),
+            "repo": _csv_cell(it.get("repo")),
+            "branch": _csv_cell(it.get("branch")),
+            "owner": _csv_cell(it.get("owner")),
+            "tags": "; ".join(str(t) for t in (it.get("tags") or [])),
+            "default_version": _csv_cell(it.get("default_version")),
+            "last_version": _csv_cell(it.get("last_version")),
+            "next_version": _csv_cell(it.get("next_version")),
+            "build_file": _csv_cell(it.get("build_file")),
+            "template": _csv_cell(tpl.get("name") if isinstance(tpl, dict) else tpl),
+            "custom": _csv_cell(it.get("custom") or {}),
+            "pipelines": _csv_cell(it.get("pipelines") or []),
+            "last_release_status": _csv_cell(last.get("status")),
+            "last_release_version": _csv_cell(last.get("version")),
+            "last_release_env": _csv_cell(last.get("env")),
+            "last_release_at": _csv_cell(last.get("created_at")),
+        })
+    return buf.getvalue()

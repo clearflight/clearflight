@@ -29,6 +29,7 @@ Status codes are separated by **category** so a client can decide whether to ret
 |---|---|---|
 | GET | `/api/v1/ping` | Connectivity check |
 | GET | `/api/v1/components` | Component list (with `last_version` / `next_version` / latest release); `?template=<name>` filters by template; it reads rows only |
+| GET | `/api/v1/components/export?format=json\|csv` | Export every component of the application with all fields: JSON (default, full records + `exported_at` / `count`) or CSV (`components-<app>.csv`, one row per component, UTF-8 with BOM); read-only, any member |
 | GET | `/api/v1/components/{name}` | Component detail (`template` / `custom` / `custom_issues` included) |
 | GET | `/api/v1/components/{name}/next-version?env=` | Version suggestion when creating a release |
 | GET | `/api/v1/components/{name}/refs?refresh=1` | Live repository info: default branch + tag list (called only when a component is opened, 60s cache) |

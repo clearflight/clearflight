@@ -22,7 +22,11 @@ last. The file channel is gone.
   a directory does nothing.
 - **Export**: `GET /api/v1/components/{name}/yaml` renders a component as yml text; the "Export yml"
   button downloads it as `<name>.yml`. Use it as a template or to carry a definition into another
-  application — the text is never read back automatically.
+  application — the text is never read back automatically. The component page's **Export** button
+  downloads every component of the application at once as `components-<app>.json` (full records,
+  including metadata, labels, custom values, pipelines and versions) or `components-<app>.csv`
+  (one row per component for spreadsheets); the same data is at
+  `GET /api/v1/components/export?format=json|csv`.
 - **Delete**: `DELETE /api/v1/components/{name}` (application admin; 409 when release records exist,
   only `force=true` proceeds). Only the row is removed.
 - **Examples**: none are installed automatically. `examples/*.yml` is reference material; copy the
