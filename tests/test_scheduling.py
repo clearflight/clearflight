@@ -236,6 +236,18 @@ class TestRecoverDoesNotClobberClaim(unittest.TestCase):
                 self.assertEqual(row["owner"], "", "an unclaimed run is the only one recovery resets")
 
 
+class TestRecoveryPreservesWaitingRuns(unittest.TestCase):
+    def test_waiting_run_is_not_requeued_by_a_recovery_scan(self):
+        """A parked run holds no lease on purpose; recovery must not flip it to pending."""
+        rid = f"rc-wait-{uuid.uuid4().hex[:10]}"
+        repos().runs.create(rid, "recover-wait", "/nonexistent.yml", {}, "local")
+        repos().runs.update(rid, status="waiting", phase="prepared", owner="", lease_until="")
+        self.addCleanup(lambda: repos().runs.delete(rid))
+        repos().runs.recover_orphans(lambda _owner: False)
+        row = repos().runs.get(rid)
+        self.assertEqual(row["status"], "waiting")
+
+
 class TestRestartResumes(unittest.TestCase):
     """`kill -9` in the middle of a step, then a fresh process picks the run up."""
 

@@ -59,6 +59,8 @@ class TestSchema(_Case):
         "ledger_templates",
         # m0008: single-row gate so "first registration" happens exactly once
         "system_bootstrap",
+        # m0014: run logs persisted in PostgreSQL (shared across instances)
+        "run_logs",
     }
     EXPECTED_INDEXES = {
         "idx_app_clients_app", "idx_app_members_user", "idx_member_roles_role",
@@ -89,6 +91,8 @@ class TestSchema(_Case):
         "idx_component_templates_app", "idx_components_template",
         # m0012: one execution UID per application
         "ux_applications_runner_uid",
+        # m0014: run logs read/filter/order by run and time
+        "ix_run_logs_run_ts",
     }
 
     def test_builds_current_schema_from_empty_db(self):
@@ -99,7 +103,7 @@ class TestSchema(_Case):
         with self.pool.acquire() as conn:
             cols = columns_of(conn, "runs")
             for col in ("params_json", "application_id", "workflow_sha256",
-                        "auto_approve", "actor", "actor_id", "actor_source"):
+                        "workflow_yaml", "auto_approve", "actor", "actor_id", "actor_source"):
                 self.assertIn(col, cols)
             self.assertNotIn("params", cols)
 
@@ -114,6 +118,10 @@ class TestSchema(_Case):
                              "m0010 must rename workflow_credential to scm_credential")
             self.assertIn("runner_uid", app_cols,
                           "m0012 must add the per-application execution UID")
+            log_cols = columns_of(conn, "run_logs")
+            for col in ("seq", "run_id", "ts", "level", "stage", "step", "message",
+                        "record_json"):
+                self.assertIn(col, log_cols)
 
             tables = {r["table_name"] for r in conn.execute(
                 "SELECT table_name FROM information_schema.tables"

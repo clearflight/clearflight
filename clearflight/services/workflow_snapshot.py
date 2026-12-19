@@ -1,5 +1,9 @@
-"""Runtime workflow snapshot: pin down "which yml this run actually executed" inside the
-run directory.
+"""Runtime workflow snapshot: pin down "which yml this run actually executed".
+
+The authoritative copy is `runs.workflow_yaml` in PostgreSQL, so every instance (and every
+restart) can read a run's definition. The per-run `run_dir/workflow.yml` is still written as a
+best-effort local cache, and rows created before migration m0013 (empty `workflow_yaml`) fall
+back to reading that file.
 
 ## Why it is needed
 
@@ -8,9 +12,10 @@ running run" holds only **by accident**: as soon as you rerun, inspect the input
 manual approval gate, or read a step's input definitions, you have to go back to disk -- and
 what you read then is "now", not "then".
 
-The snapshot solves this once and for all: when a run is submitted, the raw yml is copied to
-`run_dir/workflow.yml`, and every later "look back at this run's definition" reads that copy,
-with no further relation to the source directory.
+The snapshot solves this once and for all: when a run is submitted, the raw yml is stored on
+the run row (and copied to `run_dir/workflow.yml` as a local cache), and every later "look
+back at this run's definition" reads that stored text, with no further relation to the source
+directory.
 
 ## Snapshot boundaries (what it explicitly does not do)
 
@@ -26,7 +31,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from ..core.config import Settings
 from ..core.logging import get_logger
@@ -46,8 +51,9 @@ def sha256_text(text: str) -> str:
 
 
 def write_snapshot(settings: Settings, run_id: str, text: str) -> str:
-    """Write the raw yml to run_dir/workflow.yml and return its sha256 ('' for empty
-    text)."""
+    """Write the raw yml to the local cache run_dir/workflow.yml and return its sha256
+    ('' for empty text). The authoritative copy is stored in runs.workflow_yaml by the
+    engine when the run row is created."""
     if not text:
         return ""
     target = snapshot_path(settings, run_id)
@@ -64,7 +70,25 @@ def write_snapshot(settings: Settings, run_id: str, text: str) -> str:
         return ""
 
 
-def read_snapshot(settings: Settings, run_id: str) -> Optional[str]:
+def read_snapshot(settings: Settings, run_id: str,
+                  repos: Optional[Any] = None) -> Optional[str]:
+    """The snapshot text for this run: `runs.workflow_yaml` first, then the legacy local
+    `run_dir/workflow.yml` for rows written before m0013.
+
+    `repos` lets callers with an explicit repository aggregate (engine/tests with a private
+    database) avoid the global singleton; when omitted the default repositories are used.
+    Database errors degrade to the local file rather than failing the lookup.
+    """
+    try:
+        if repos is None:
+            from ..repositories import get_repositories
+
+            repos = get_repositories()
+        text = repos.runs.workflow_text(run_id)
+        if text:
+            return text
+    except Exception:      # DB unavailable / run missing: fall through to legacy file
+        pass
     try:
         return snapshot_path(settings, run_id).read_text(encoding="utf-8")
     except OSError:
@@ -72,7 +96,7 @@ def read_snapshot(settings: Settings, run_id: str) -> Optional[str]:
 
 
 def load_snapshot(settings: Settings, run_id: str,
-                  source_path: str = "") -> Optional[Workflow]:
+                  source_path: str = "", repos: Optional[Any] = None) -> Optional[Workflow]:
     """Rebuild the Workflow object from the snapshot; return None when there is no snapshot
     or it cannot be parsed.
 
@@ -80,7 +104,7 @@ def load_snapshot(settings: Settings, run_id: str,
     resolves relative references such as playbooks via `Path(wf.path).parent`, and pointing
     that at run_dir would make all of them miss.
     """
-    text = read_snapshot(settings, run_id)
+    text = read_snapshot(settings, run_id, repos=repos)
     if not text:
         return None
     import yaml

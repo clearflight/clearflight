@@ -92,8 +92,10 @@ class TestSnapshotWritten(SnapshotTestCase):
         run = repos().runs.get(run_id)
         self.assertEqual(run["status"], "success", run.get("message"))
 
+        self.assertEqual(repos().runs.workflow_text(run_id), WF,
+                         "submitting must persist the workflow yml in the database")
         snap = SETTINGS.run_dir(run_id) / "workflow.yml"
-        self.assertTrue(snap.exists(), "submitting must write a workflow snapshot")
+        self.assertTrue(snap.exists(), "the local cache snapshot is still written")
         self.assertEqual(snap.read_text(encoding="utf-8"), WF)
 
         import hashlib
@@ -155,11 +157,22 @@ class TestSourceChangeDoesNotAffectRun(SnapshotTestCase):
 
 
 class TestFallbackWithoutSnapshot(SnapshotTestCase):
-    """When the snapshot is deleted (cleanup / manual) fall back to the source; old runs must
-    not simply become unusable."""
+    """The authoritative snapshot lives in runs.workflow_yaml; deleting the local cache file
+    must not lose it. A legacy row with an empty column still falls back to the source."""
 
-    def test_falls_back_to_source(self):
+    def test_removing_local_file_keeps_db_snapshot(self):
         run_id = self._run()
+        Path(SETTINGS.run_dir(run_id) / "workflow.yml").unlink()
+        data = self.svc.snapshot(run_id)
+        self.assertIsNotNone(data)
+        self.assertEqual(data["content"], WF)
+        self.assertEqual(self.svc.step_inputs_spec(run_id, "build", "echo"), [])
+
+    def test_legacy_row_without_db_snapshot_falls_back_to_source(self):
+        run_id = self._run()
+        # Simulate a run written before migration m0013 (content only in the local cache).
+        with repos().pool.transaction() as conn:
+            conn.execute("UPDATE runs SET workflow_yaml='' WHERE id=%s", (run_id,))
         Path(SETTINGS.run_dir(run_id) / "workflow.yml").unlink()
         self.assertIsNone(self.svc.snapshot(run_id))
         # The source still yields the definition (the source is still WF at this point)

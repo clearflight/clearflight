@@ -124,16 +124,22 @@ Seven rule types, linted at save time. `warn` flags the violation in the release
 **Beta.** The release path it describes — pipelines, gates, policy, evidence, recovery — is complete
 and has run real releases. Five boundaries are worth knowing before you install it.
 
-- **One instance, one host.** Run state lives in PostgreSQL, and leases let a second process pick up
-  a killed one, but artifacts and workspaces are local directories. A real deployment is one
-  machine; concurrency is `execution.concurrency` on that machine, not more of them.
-- **One OS account per instance.** Every step of every run executes as the service user, so workflow
-  authors are trusted operators. `clearflight_python_script` narrows the surface (read-only mount
-  namespace, `prlimit` ceilings, an audit hook that denies writes outside the workspace); a `shell:`
-  step does not. `SECURITY.md` states this as out of scope rather than pretending otherwise.
-- **Two things to back up.** `pg_dump` for the state, and the data directory for the artifacts and
-  step logs those rows point at. Restore only the database and the evidence rows will name files
-  that are no longer there.
+- **One database, one or more instances.** Run state, workflow snapshots and step logs live in
+  PostgreSQL, and leases let another process resume a killed run. Every instance reconciles the
+  local `cf-<app_id>` accounts from `applications.runner_uid`; a missing workspace is recreated and
+  its declared artifacts restored from the configured artifact store (use GCS for machines that do
+  not share a disk). Undeclared temporary files remain node-local by design. Concurrency is still
+  configured per instance (`execution.max_active_runs`).
+- **One OS account per application.** Every step runs as its application's database-assigned UID
+  (`cf-<app_id>`), and the shared runtime group can read `/opt/clearflight`; concurrent runs of the
+  same application share that UID. `clearflight_python_script` narrows the surface further
+  (read-only mount namespace, `prlimit` ceilings, an audit hook that denies writes outside the
+  workspace); a `shell:` step does not. `SECURITY.md` states the boundary rather than pretending
+  otherwise.
+- **Back up the database and the artifact store.** `pg_dump` carries runs, releases, audit,
+  workflow snapshots and step logs; with the default local artifact store back up `<data_dir>` too,
+  with GCS the bucket holds the artifact bytes. Restore only the database and the evidence rows
+  will name files that are no longer there.
 - **Schema and wire format still move.** Migrations apply at boot, so an upgrade is `install.sh`
   plus a restart; breaking changes are written down in `docs/UPGRADE.md`. Pin a commit if you build
   against the API.

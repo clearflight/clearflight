@@ -21,6 +21,7 @@ from .contexts import ContextRepository
 from .controls import ControlRepository
 from .credentials import CredentialRepository, CredentialTypeRepository
 from .ledger_templates import LedgerTemplateRepository
+from .logs import LogRepository
 from .members import MemberRepository
 from .releases import LedgerColumnRepository, ReleaseRepository
 from .roles import RoleRepository
@@ -38,7 +39,7 @@ __all__ = [
     "ApplicationRepository", "UserRepository", "MemberRepository",
     "ControlRepository", "ClientRepository", "ScheduleRepository",
     "RoleRepository", "ComponentRepository", "ComponentTemplateRepository",
-    "LedgerTemplateRepository",
+    "LedgerTemplateRepository", "LogRepository",
 ]
 
 _lock = threading.Lock()
@@ -58,6 +59,7 @@ class Repositories:
         self.releases = ReleaseRepository(pool)
         self.ledger_columns = LedgerColumnRepository(pool)
         self.step_reports = StepReportRepository(pool)
+        self.logs = LogRepository(pool)
         self.credential_types = CredentialTypeRepository(pool)
         self.credentials = CredentialRepository(pool)
         self.contexts = ContextRepository(pool)

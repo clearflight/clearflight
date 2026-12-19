@@ -12,7 +12,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 try:                        # POSIX only: Windows has no account database to read
     import grp
@@ -312,6 +312,153 @@ def ensure_app_user(app_id: str, uid: int, settings: Optional[Settings] = None
         _log.debug("could not prepare app home for %s", name, exc_info=True)
 
     return name, pw.pw_uid, pw.pw_gid
+
+
+def _managed_app_account(pw: "pwd.struct_passwd", settings: Settings) -> bool:
+    """Whether a local account looks like one we created for an application.
+
+    Guards stale-account cleanup: only `cf-*` names inside the configured UID range whose
+    primary group is their own same-named group are considered ours. Anything else (a
+    hand-made account that happens to start with `cf-`, or an unrelated service user) is
+    left alone.
+    """
+    name = pw.pw_name
+    if not name.startswith("cf-"):
+        return False
+    lo = int(getattr(settings, "app_uid_min", APP_UID_MIN))
+    hi = int(getattr(settings, "app_uid_max", APP_UID_MAX))
+    if not (lo <= pw.pw_uid <= hi):
+        return False
+    if pw.pw_gid != pw.pw_uid:
+        return False
+    try:
+        return grp.getgrgid(pw.pw_gid).gr_name == name
+    except KeyError:
+        return False
+
+
+def _delete_managed_account(pw: "pwd.struct_passwd", settings: Settings) -> None:
+    """Delete one application account, its group and its private home.
+
+    `userdel` refuses while a process of that account is still running; we deliberately do
+    not pass `-f` so a live step cannot have its identity pulled out from under it. The
+    caller logs the error and the next reconcile retries.
+    """
+    name = pw.pw_name
+    if shutil.which("userdel") is None:
+        raise RuntimeError("cannot delete account: userdel not found")
+    proc = subprocess.run(["userdel", name], capture_output=True, text=True, timeout=60)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip() or f"exit {proc.returncode}"
+        raise RuntimeError(f"cannot delete account {name}: {detail}")
+    try:
+        if grp.getgrgid(pw.pw_gid).gr_name == name and shutil.which("groupdel"):
+            subprocess.run(["groupdel", name], capture_output=True, text=True, timeout=60)
+    except KeyError:
+        pass
+    shutil.rmtree(Path(settings.data_dir) / "app-home" / name, ignore_errors=True)
+
+
+def reconcile_app_users(repos: Any, settings: Optional[Settings] = None,
+                        remove_stale: bool = True) -> Dict[str, Any]:
+    """Converge this host's application accounts to the database mapping.
+
+    Every instance runs this at startup and periodically so a fresh node does not wait for
+    an application's first run to create its account, and stale `cf-*` accounts left on a
+    node by an application deleted on another node are cleaned up. The database is the
+    source of truth:
+
+    * missing accounts are created from `applications.runner_uid`;
+    * an account with the right name but a different UID (application deleted, then
+      recreated under the same id with a new UID) is removed and recreated with the DB UID;
+    * local managed accounts whose application no longer exists are deleted, so a recreated
+      application can be created cleanly and `/etc/passwd` stays tidy.
+
+    Idempotent and best-effort per account: one failure is recorded in `failed` and logged
+    without aborting the rest. Failures are also fail-closed at run time because
+    `ensure_app_user` is still called before every step. Skips cleanly (with `skipped`
+    reason) when privilege drop/isolation is off, the process is not root, or the platform
+    has no POSIX account database.
+    """
+    settings = settings or get_settings()
+    summary: Dict[str, Any] = {"ensured": 0, "created": 0, "fixed": 0, "removed": 0,
+                               "failed": {}, "skipped": ""}
+    if not settings.demote_enabled or not settings.app_uid_isolation:
+        summary["skipped"] = "disabled"
+        return summary
+    if pwd is None or grp is None:
+        summary["skipped"] = "platform has no POSIX accounts"
+        return summary
+    if not hostenv.is_root():
+        summary["skipped"] = "not running as root"
+        return summary
+    try:
+        ensure_run_user(settings)
+        runtime_group(settings)
+    except Exception as exc:  # noqa: BLE001 - reported through failed map
+        summary["failed"]["runtime"] = str(exc)
+        _log.warning("UID reconcile: runtime identity unavailable: %s", exc)
+        return summary
+    try:
+        apps = repos.applications.list(limit=100000)
+    except Exception as exc:  # noqa: BLE001 - DB unavailable; startup continues
+        summary["skipped"] = f"applications unavailable: {exc}"
+        return summary
+
+    expected: Dict[str, int] = {}
+    for app in apps:
+        app_id = str(app.get("id") or "")
+        if not app_id:
+            continue
+        name = app_user_name(app_id)
+        try:
+            uid = app.get("runner_uid")
+            if uid is None:
+                uid = repos.applications.ensure_runner_uid(app_id)
+            uid = int(uid)
+            expected[name] = uid
+            existing = None
+            try:
+                existing = pwd.getpwnam(name)
+            except KeyError:
+                pass
+            if existing is not None and existing.pw_uid != uid:
+                if not _managed_app_account(existing, settings):
+                    raise RuntimeError(
+                        f"account {name} exists with uid {existing.pw_uid}, expected {uid}"
+                        " (not a managed application account; refusing to replace it)")
+                _delete_managed_account(existing, settings)
+                summary["fixed"] += 1
+                existing = None
+            ensure_app_user(app_id, uid, settings)
+            summary["ensured"] += 1
+            if existing is None:
+                summary["created"] += 1
+        except Exception as exc:  # noqa: BLE001 - one bad app must not stop the others
+            summary["failed"][name] = str(exc)
+            _log.warning("UID reconcile failed for application %s: %s", app_id, exc)
+
+    if remove_stale:
+        for pw in pwd.getpwall():
+            name = pw.pw_name
+            if name in expected or not _managed_app_account(pw, settings):
+                continue
+            try:
+                _delete_managed_account(pw, settings)
+                summary["removed"] += 1
+            except Exception as exc:  # noqa: BLE001
+                summary["failed"][name] = str(exc)
+                _log.warning("UID reconcile could not remove stale account %s: %s",
+                             name, exc)
+
+    if summary["failed"]:
+        _log.warning("Application UID reconcile finished with failures: %s",
+                     summary["failed"])
+    elif summary["created"] or summary["fixed"] or summary["removed"]:
+        _log.info("Application UID reconcile: ensured=%s created=%s fixed=%s removed=%s",
+                  summary["ensured"], summary["created"], summary["fixed"],
+                  summary["removed"])
+    return summary
 
 
 def remove_app_user(app_id: str, uid: Optional[int] = None,

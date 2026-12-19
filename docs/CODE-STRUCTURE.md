@@ -5,7 +5,7 @@
 ## 1. One page overview
 
 **Single process**: FastAPI serves both the API and the static UI, PostgreSQL stores state; workflows and custom modules are files on disk, components and releases are rows.
-(Since 2.15 multiple instances are possible: state is in the database and mutual exclusion uses leases; artifacts and workspaces are still local directories.)
+(Multiple instances are supported since 2.15: state, workflow snapshots and run logs are in PostgreSQL and exclusion uses leases; declared artifacts use the configured local/GCS store; missing workspaces are rebuilt on demand; each instance reconciles its `cf-<app_id>` accounts from the database mapping.)
 **Zero-build front end**: native ES modules, no bundler, no npm dependencies — refresh after editing.
 
 ```
@@ -55,9 +55,9 @@ clearflight/
 │   │   │                       system / users / workflows)
 │   │   └── schemas/            15 Pydantic modules
 │   │
-│   ├── services/               10.0k  business layer (25 files)
-│   ├── repositories/           4.2k  data access (18 files)
-│   ├── migrations/             0.9k  one complete DDL (PostgreSQL dialect) + 6 incremental migrations
+│   ├── services/               10.0k  business layer (26 files; includes uid_reconcile.py)
+│   ├── repositories/           4.2k  data access (19 files)
+│   ├── migrations/             1.3k  one complete DDL (PostgreSQL dialect) + m0002+ incremental migrations
 │   ├── core/                   2.8k  config / DB / logging / security / encryption / metrics / privilege drop
 │   │
 │   ├── engine.py               3,766 execution core (DAG, re-run, state machine, variables, events)
@@ -69,7 +69,7 @@ clearflight/
 │   ├── templating.py             Jinja2 rendering
 │   ├── artifacts.py              artifact collection
 │   ├── events.py                 SSE event bus
-│   ├── logstore.py               JSONL run logs
+│   ├── logstore.py               run logs (PostgreSQL first, local JSONL fallback)
 │   ├── redact.py                 sensitive value redaction
 │   └── credential_catalog.py     built-in credential types
 │
@@ -174,8 +174,8 @@ var/
 ├── client_token.key     token signing key (generated when CLEARFLIGHT_CLIENT_TOKEN_KEY is unset)
 ├── logs/                service logs (rotated)
 ├── runs/<run_id>/
-│   ├── run.jsonl        run log
-│   ├── workflow.yml     runtime snapshot (which yml actually ran)
+│   ├── run.jsonl        local/fallback run log (authoritative stream is `run_logs`)
+│   ├── workflow.yml     snapshot cache (authoritative copy is `runs.workflow_yaml`)
 │   ├── artifacts/       artifacts
 │   └── credentials/     0600 temporary credentials, deleted when the run ends
 ├── workspaces/<run_id>/ the step working directory
@@ -183,12 +183,12 @@ var/
 └── trash/               staging area for deleted runs
 ```
 
-The 25 database tables by responsibility:
+The 26 database tables by responsibility:
 
 | Group | Tables |
 | --- | --- |
 | Tenancy and identity | `applications`, `application_members`, `users`, `user_sessions` |
-| Execution | `runs`, `stage_runs`, `step_runs`, `run_contexts`, `artifacts`, `step_reports` |
+| Execution | `runs`, `stage_runs`, `step_runs`, `run_contexts`, `run_logs`, `artifacts`, `step_reports` |
 | Releases | `releases`, `release_ledger_columns` |
 | Components | `components`, `component_pipelines`, `component_templates`, `ledger_templates` |
 | Credentials | `credential_types`, `credentials` |
@@ -299,7 +299,7 @@ clearflight/
     logging.py     JSON file logging + console logging, request-id / run-id context
     security.py    Bearer auth, path allow-lists, quotas, sliding-window rate limiting
     metrics.py     counter / histogram / gauge + Prometheus text output
-  migrations/   m0001_initial (frozen baseline: 22 tables + 39 indexes) + m0002+ incremental migrations
+  migrations/   m0001_initial (frozen baseline: 22 tables + 39 indexes) + m0002+ incremental migrations (latest m0014)
   components.py   component model and load-time validation (also used to read the bundled examples)
   modules.py      custom module model and discovery (modules/*.py|*.sh, AST-extracted docs + fingerprint cache)
   repositories/   data access layer (Repository / DAO), field allow-lists against injection
@@ -315,7 +315,7 @@ clearflight/
     app.py routers/ schemas/ deps.py errors.py
   engine.py       scheduling engine: stage DAG / step dependency layers / when / retries / timeout / register / context / state machine
   events.py       event bus (per-run delivery + a global stream)
-  logstore.py     run log JSONL (batched writes + rotation)
+  logstore.py     run logs: PostgreSQL `run_logs` first, local JSONL fallback/rotation
   backend_ansible.py / backend_local.py   execution backends
   artifacts.py templating.py schema.py
 

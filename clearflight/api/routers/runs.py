@@ -194,7 +194,8 @@ def submit_step_inputs(
                                request_id=getattr(request.state, "request_id", ""))
     incr("runs_step_inputs_submitted")
     logstore.append(rid, "info",
-                    f"{actor} submitted step inputs: {stage}/{step}", stage=stage, step=step)
+                    f"{actor} submitted step inputs: {stage}/{step}", stage=stage, step=step,
+                    _repos=svc.repos, _settings=svc.settings)
     return StepInputSubmitOut(stage=stage, step=step, values=values)
 
 
@@ -377,7 +378,7 @@ def download_run_logs(
     svc.assert_run(rid)
 
     def gen():
-        for rec in logstore.iter_records(rid):
+        for rec in logstore.iter_records(rid, repos=svc.repos, settings=svc.settings):
             if stage and rec.get("stage") != stage:
                 continue
             if step and rec.get("step") != step:

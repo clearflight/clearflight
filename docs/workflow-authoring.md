@@ -311,9 +311,12 @@ alive — a local restart reclaims its own runs immediately instead of waiting o
 
 Since 2.15 the database is **PostgreSQL**, so "another process" can genuinely be on another machine:
 all state is in the database, exclusion is lease-based, and nothing in scheduling depends on
-process-local memory. What you still have to arrange yourself is **shared artifacts and workspaces**
-(`runs/` and `workspaces/` are still local directories); on a multi-machine deployment put them on
-shared or object storage.
+process-local memory. Since `m0013`/`m0014` the run's workflow snapshot and step logs are also
+database rows, so any instance can serve them. A missing workspace is recreated on the executing
+instance and declared artifacts are restored from the artifact store — configure GCS
+(`storage.backend: gcs` / `CLEARFLIGHT_ARTIFACT_STORE=gcs`) for machines that do not share a disk.
+Undeclared temporary files stay node-local by design, and every instance reconciles its local
+`cf-<app_id>` accounts from `applications.runner_uid` (startup + periodic sweep).
 
 ## Re-running one step (and resetting downstream)
 
@@ -350,8 +353,9 @@ status is green.
   hidden while running and the API returns 409
 - **`attempt` resets to 1**: it counts retries within one execution, and a manual rerun is a fresh
   execution
-- **Refused when the workspace was cleaned up** (409): if retention already removed
-  `var/workspaces/<run_id>`, say so explicitly instead of quietly producing an empty shell
+- **A missing workspace is rebuilt**: if retention or another instance removed
+  `var/workspaces/<run_id>`, the rerun recreates it and restores the run's declared artifacts from
+  the artifact store (declared copies only; undeclared temporary files do not come back)
 - **Refused when the workflow and history disagree**: if the stage was deleted or renamed, an error
   is better — the semantics do not line up and running it would be wrong anyway. Added steps are
   fine (rows get created)
@@ -619,8 +623,9 @@ failed sync **clears `rev` and records the error**, never passing the old `rev` 
 
 ### Run-time snapshots
 
-When a run is submitted, the yml text is copied to `run_dir/workflow.yml`, and the `runs` row records
-only `workflow_rev` + `workflow_sha256`:
+When a run is submitted, the yml text is stored in `runs.workflow_yaml` (the authoritative copy)
+and cached at `run_dir/workflow.yml` for compatibility, while the `runs` row also records
+`workflow_rev` + `workflow_sha256`:
 
 ```bash
 GET /api/v1/runs/<run_id>/workflow     # the exact text this run used

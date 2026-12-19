@@ -27,7 +27,8 @@ from ..core.config import Settings
 from . import (m0001_initial, m0002_attempt_clock, m0003_artifact_label, m0004_release_tags,
                m0005_component_templates, m0006_ledger_templates, m0007_user_credentials,
                m0008_bootstrap_gate, m0009_component_build_file, m0010_scm_credential_rename,
-               m0011_waiting_status, m0012_app_runner_uid)
+               m0011_waiting_status, m0012_app_runner_uid, m0013_run_workflow_yaml,
+               m0014_run_logs)
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard
     from ..core.db import Connection
@@ -75,6 +76,12 @@ MIGRATIONS: List[Migration] = [
     Migration(m0012_app_runner_uid.VERSION, m0012_app_runner_uid.NAME,
               _sha(m0012_app_runner_uid.CHECKSUM_SOURCE),
               m0012_app_runner_uid.upgrade),
+    Migration(m0013_run_workflow_yaml.VERSION, m0013_run_workflow_yaml.NAME,
+              _sha(m0013_run_workflow_yaml.CHECKSUM_SOURCE),
+              m0013_run_workflow_yaml.upgrade),
+    Migration(m0014_run_logs.VERSION, m0014_run_logs.NAME,
+              _sha(m0014_run_logs.CHECKSUM_SOURCE),
+              m0014_run_logs.upgrade),
 ]
 
 LATEST_VERSION = max(m.version for m in MIGRATIONS)

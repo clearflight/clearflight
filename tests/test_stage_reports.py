@@ -484,7 +484,8 @@ class TestStepLevelReports(unittest.TestCase):
             self.assertIn(stage["id"], rows,
                           "build has finished but the gate is still parked, so the lights must already exist")
             self.assertEqual(rows[stage["id"]]["fields"][0]["value"], "v1")
-            self.assertIn(repos().runs.get(run_id)["status"], ("pending", "running"),
+            self.assertIn(repos().runs.get(run_id)["status"],
+                          ("pending", "running", "waiting"),
                           "the run must still be in flight: the gate is holding it")
             with repos().pool.acquire() as conn:
                 owners = [r["step_id"] for r in conn.execute(

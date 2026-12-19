@@ -28,6 +28,8 @@ from ..repositories import bootstrap, get_pool, reset_repositories
 from ..services.cleanup import start_cleanup_worker
 from ..services.schedules import start_schedule_worker, stop_schedule_worker
 from ..services.runs import reap_stale_runs
+from ..services.uid_reconcile import (start_uid_reconcile_worker,
+                                      stop_uid_reconcile_worker)
 from .errors import error_payload, install_exception_handlers
 from .routers import applications as applications_router
 from .routers import clients as clients_router
@@ -650,6 +652,13 @@ async def lifespan(app: FastAPI):
         _log.warning("Stale run reconciliation failed: %s", exc)
     start_cleanup_worker(repos, settings)
     start_schedule_worker(repos, settings)
+    # Every instance converges local cf-<app_id> accounts to applications.runner_uid at
+    # startup (and periodically afterwards), so a node that did not run the application yet
+    # still has its identity ready and stale accounts from deleted apps are swept.
+    try:
+        start_uid_reconcile_worker(repos, settings)
+    except Exception as exc:
+        _log.warning("Application UID reconcile failed to start: %s", exc)
 
     # The scheduler is what turns "a run is a thread" into "a run is a row". Starting it here,
     # before the service takes traffic, also means runs interrupted by the previous process are
@@ -691,6 +700,10 @@ async def lifespan(app: FastAPI):
     finally:
         reset_engine()
         reset_repositories()
+        try:
+            stop_uid_reconcile_worker()
+        except Exception:      # pragma: no cover - keep the shutdown path quiet
+            pass
         try:
             stop_schedule_worker()
         except Exception:      # pragma: no cover - keep the shutdown path quiet

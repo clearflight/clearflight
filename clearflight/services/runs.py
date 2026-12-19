@@ -256,7 +256,7 @@ class RunService:
         if not run:
             return None
         snap = load_snapshot(self.settings, run_id,
-                             source_path=run.get("workflow_path") or "")
+                             source_path=run.get("workflow_path") or "", repos=self.repos)
         if snap is not None:
             return snap
         try:
@@ -294,7 +294,7 @@ class RunService:
         run = self.repos.runs.get(run_id)
         if not self._owns(run):
             return None
-        text = read_snapshot(self.settings, run_id)
+        text = read_snapshot(self.settings, run_id, repos=self.repos)
         if text is None:
             return None
         return {
@@ -487,7 +487,9 @@ class RunService:
             changed = self.repos.runs.cancel_if_active(
                 run_id, message="Canceled (the engine no longer holds this run)")
             if changed:
-                log_append(run_id, "warn", "Run marked as canceled (the engine no longer holds it)")
+                log_append(run_id, "warn",
+                           "Run marked as canceled (the engine no longer holds it)",
+                           _repos=self.repos, _settings=self.settings)
         self.repos.audit.record(action="run.cancel", actor=actor, request_id=request_id,
                                 target_type="run", target_id=run_id,
                                 # Audit must record the real application: `record()` defaults
@@ -559,7 +561,7 @@ class RunService:
         # A rerun uses "the definition as it was then": the source directory may already have
         # synced to a new rev / been edited
         wf = load_snapshot(self.settings, run_id,
-                           source_path=run.get("workflow_path") or "")
+                           source_path=run.get("workflow_path") or "", repos=self.repos)
         if wf is None:
             try:
                 wf = self._load_workflow(run.get("workflow", ""),
@@ -568,9 +570,10 @@ class RunService:
                 raise Conflict(f"Cannot load the workflow (the file may have been modified or "
                                f"deleted): {exc}") from exc
         self._find_step(wf, stage, step)
-        if not Path(self.settings.workspace_dir(run_id)).exists():
-            raise Conflict("The workspace has been cleaned up and the run cannot be rerun (it "
-                           "may have been purged by retention)")
+        # The workspace is no longer a precondition: if the local directory is missing (a
+        # different instance ran the original attempt, or retention purged local files while
+        # the run row survived), the engine recreates it and restores declared artifacts from
+        # the artifact store. Only the workflow snapshot + context rows (PostgreSQL) are needed.
         return run, wf, run.get("params") or {}, dependent_steps(wf, stage, step)
 
     @staticmethod
@@ -613,7 +616,8 @@ class RunService:
         return {
             "run_id": run_id,
             "items": log_read(run_id, limit=limit, stage=stage or None,
-                              step=step or None, level=level or None),
+                              step=step or None, level=level or None,
+                              repos=self.repos, settings=self.settings),
         }
 
     def artifacts(self, run_id: str, stage_id: str = "",

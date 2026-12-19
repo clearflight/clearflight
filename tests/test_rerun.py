@@ -340,12 +340,20 @@ class TestRerunService(_EngineCase):
         finally:
             repos().runs.update(run_id, status="success")
 
-    def test_missing_workspace_is_409(self):
+    def test_missing_workspace_is_recreated_on_rerun(self):
         run_id, _wf = self._run_workflow(CHAIN, name="rr-chain")
         ws = Path(SETTINGS.workspace_dir(run_id))
         shutil.rmtree(ws, ignore_errors=True)
-        with self.assertRaises(Conflict):
-            self.svc.rerun_plan(run_id, "build", "bump")
+        # Planning no longer rejects a missing local workspace: another instance may have
+        # run the original attempt and the engine restores artifacts from the store.
+        plan = self.svc.rerun_plan(run_id, "build", "bump")
+        self.assertEqual(plan["count"], 2)
+        out = self.svc.rerun(run_id, "build", "bump")
+        self.assertTrue(out["accepted"])
+        wait_until(lambda: not get_engine().is_active(run_id))
+        run = repos().runs.get(run_id)
+        self.assertEqual(run["status"], "success", run.get("message"))
+        self.assertTrue(ws.is_dir())
 
     def test_rerun_records_audit(self):
         run_id, wf = self._run_workflow(CHAIN, name="rr-chain")

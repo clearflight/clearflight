@@ -166,7 +166,8 @@ class RunScheduler:
                 from . import events, logstore
 
                 logstore.append(run_id, "error", f"[step:{row['name']}] {message}",
-                                stage="", step=row["name"])
+                                stage="", step=row["name"],
+                                _repos=self.engine.repos, _settings=self.engine.settings)
                 events.emit(run_id, "step", stage="", step=row["name"])
             except Exception:             # noqa: BLE001 - notification is best effort
                 pass

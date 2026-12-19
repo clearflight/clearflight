@@ -133,7 +133,7 @@ class CleanupService:
             _log.warning("Failed to write back the release snapshot: %s", exc)
         self.repos.runs.delete(run_id)
         self.repos.artifacts.purge_files(run_id)
-        purge_logs(run_id)
+        purge_logs(run_id, repos=self.repos, settings=self.settings)
         for path in (self.settings.run_dir(run_id), self.settings.workspace_dir(run_id)):
             import shutil
 

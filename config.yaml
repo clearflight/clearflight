@@ -115,6 +115,11 @@ execution:
   # defaults fit normal Linux hosts and signed 32-bit ids). Change before first start only.
   # app_uid_min: 2000000
   # app_uid_max: 2999999
+  # Every instance reconciles local cf-<app_id> accounts against applications.runner_uid on
+  # startup and then every this many seconds (creates missing accounts, replaces accounts
+  # whose UID no longer matches a recreated application, and removes stale ones left by
+  # deleted applications). 0 disables reconciliation.
+  app_uid_reconcile_interval: 60
   # Write a NOPASSWD sudoers entry for the demoted user. Off by default — allowing sudo gives up
   # the point of dropping privileges
   run_sudo: false

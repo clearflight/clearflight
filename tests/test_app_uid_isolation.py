@@ -266,5 +266,98 @@ class TestAppUidIsolation(unittest.TestCase):
         self.assertIn(str(uid), step.get("stdout") or "")
 
 
+@unittest.skipUnless(ROOT_AND_USERADD, "requires root + useradd to run app UID tests")
+class TestUidReconcile(unittest.TestCase):
+    """Instance-level convergence: startup/periodic reconcile creates missing accounts and
+    repairs stale ones left on a node by deleted or recreated applications."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="clearflight-uidreconcile-"))
+        self.settings = _settings(isolation=True, tmp=self.tmp)
+        self.settings.db_url = create_database("cf_uidrec")
+        runuser.ensure_run_user(self.settings)
+        _name, self.runtime_gid = runuser.runtime_group(self.settings)
+        os.chown(self.tmp, 0, self.runtime_gid)
+        os.chmod(self.tmp, 0o750)
+        self.pool = ConnectionPool(self.settings.db_url, pool_size=4)
+        migrate(self.pool, self.settings)
+        self.repos = Repositories(self.pool)
+        self.touched: list[str] = []
+
+    def tearDown(self):
+        for app_id in self.touched:
+            try:
+                pw = pwd.getpwnam(runuser.app_user_name(app_id))
+                runuser.remove_app_user(app_id, pw.pw_uid, self.settings)
+            except (KeyError, Exception):
+                pass
+        self.pool.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _app(self, app_id: str, name: str) -> int:
+        self.repos.applications.create(app_id, name)
+        self.touched.append(app_id)
+        return int(self.repos.applications.get(app_id)["runner_uid"])
+
+    def test_reconcile_creates_missing_accounts_for_all_applications(self):
+        uid_a = self._app("870001", "rec-a")
+        uid_b = self._app("870002", "rec-b")
+        for app_id in ("870001", "870002"):
+            name = runuser.app_user_name(app_id)
+            try:
+                old = pwd.getpwnam(name)
+            except KeyError:
+                old = None
+            if old is not None:
+                runuser.remove_app_user(app_id, old.pw_uid, self.settings)
+
+        summary = runuser.reconcile_app_users(self.repos, self.settings)
+        self.assertEqual(summary["failed"], {})
+        self.assertEqual(summary["skipped"], "")
+        self.assertGreaterEqual(summary["created"], 2)
+        for app_id, uid in (("870001", uid_a), ("870002", uid_b)):
+            pw = pwd.getpwnam(runuser.app_user_name(app_id))
+            self.assertEqual(pw.pw_uid, uid)
+            self.assertEqual(pw.pw_gid, uid)
+        # idempotent: a second pass creates nothing and removes nothing
+        again = runuser.reconcile_app_users(self.repos, self.settings)
+        self.assertEqual(again["created"], 0)
+        self.assertEqual(again["fixed"], 0)
+        self.assertEqual(again["removed"], 0)
+        self.assertEqual(again["failed"], {})
+
+    def test_reconcile_removes_account_of_deleted_application(self):
+        uid = self._app("880001", "to-delete")
+        runuser.ensure_app_user("880001", uid, self.settings)
+        name = runuser.app_user_name("880001")
+        self.assertEqual(pwd.getpwnam(name).pw_uid, uid)
+
+        # The application was deleted in the database (possibly through another instance);
+        # this node still has its local account.
+        self.repos.applications.delete("880001")
+        summary = runuser.reconcile_app_users(self.repos, self.settings)
+        self.assertEqual(summary["failed"], {})
+        self.assertGreaterEqual(summary["removed"], 1)
+        with self.assertRaises(KeyError):
+            pwd.getpwnam(name)
+        self.assertFalse((self.settings.data_dir / "app-home" / name).exists())
+
+    def test_reconcile_replaces_account_with_mismatched_uid(self):
+        uid_old = self._app("890001", "recreated")
+        runuser.ensure_app_user("890001", uid_old, self.settings)
+        # Delete and recreate with the same application id: the sequence allocates a new UID.
+        self.repos.applications.delete("890001")
+        self.repos.applications.create("890001", "recreated-again")
+        uid_new = int(self.repos.applications.get("890001")["runner_uid"])
+        self.assertNotEqual(uid_new, uid_old)
+
+        summary = runuser.reconcile_app_users(self.repos, self.settings)
+        self.assertEqual(summary["failed"], {})
+        self.assertGreaterEqual(summary["fixed"], 1)
+        pw = pwd.getpwnam(runuser.app_user_name("890001"))
+        self.assertEqual(pw.pw_uid, uid_new)
+        self.assertEqual(pw.pw_gid, uid_new)
+
+
 if __name__ == "__main__":
     unittest.main()

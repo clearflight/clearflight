@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import mimetypes
+import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,6 +47,8 @@ ARCHIVE_EXT = {".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".whl", ".ja
 
 MAX_LIST_ROWS = 5000
 MAX_PREVIEW_BYTES = 256 * 1024
+
+_log = logging.getLogger("clearflight.artifacts")
 
 
 class ArtifactError(Exception):
@@ -336,6 +340,59 @@ class ArtifactRepository:
             except (OSError, ValueError):
                 pass
         return len(rows)
+
+    def restore_to_workspace(self, run_id: str, workspace: Path) -> List[str]:
+        """Copy this run's declared artifacts back into a freshly recreated workspace.
+
+        Used when a rerun or a resumed run lands on an instance whose local workspace is
+        missing (another node ran the first attempt, or local data was purged). Artifact
+        metadata records both the store path (`rel_path`) and the workspace-relative name
+        (`name`), so every declared file can be fetched from the configured store (local or
+        GCS). When the same workspace path was declared more than once, the newest row wins.
+
+        Returns the workspace-relative paths actually restored. Missing objects / I/O errors
+        are logged and skipped: restoration is best effort and a missing artifact must not
+        make the whole run unusable before a step gets a chance to fail with its own message.
+        """
+        workspace = Path(workspace)
+        workspace.mkdir(parents=True, exist_ok=True)
+        with self.pool.acquire() as conn:
+            rows = conn.execute(
+                "SELECT name, rel_path FROM artifacts WHERE run_id=%s"
+                " ORDER BY created_at ASC, rel_path ASC", (run_id,)).fetchall()
+        latest: Dict[str, str] = {}
+        for row in rows:
+            name = str(row["name"] or "").replace("\\", "/").strip()
+            rel_path = str(row["rel_path"] or "")
+            if not name or not rel_path:
+                continue
+            latest[name] = rel_path
+
+        base = workspace.resolve()
+        restored: List[str] = []
+        for name, rel_path in latest.items():
+            rel = Path(name)
+            if rel.is_absolute() or any(part in ("..", "") for part in rel.parts):
+                continue
+            dest = (base / rel).resolve()
+            if dest != base and base not in dest.parents:
+                continue
+            tmp = dest.with_name(dest.name + ".cf-restore.tmp")
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with self.store.open(run_id, rel_path) as src, tmp.open("wb") as out:
+                    shutil.copyfileobj(src, out, length=1 << 20)
+                os.chmod(tmp, 0o600)
+                tmp.replace(dest)
+                restored.append(name)
+            except (StoreError, OSError) as exc:
+                _log.warning("cannot restore artifact %s for run %s: %s",
+                             name, run_id, exc)
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return restored
 
     def purge_files(self, run_id: str) -> bool:
         try:

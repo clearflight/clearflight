@@ -658,6 +658,15 @@ class Engine:
             return self._identity_for_app(self._run_application(run_id))
         return self._legacy_identity()
 
+    def _log(self, run_id: str, level: str, message: str, **fields: Any) -> Dict[str, Any]:
+        """Append a run log record through this engine's own repositories/settings.
+
+        Threading them explicitly keeps logs in the same database as the run even when a test
+        (or an embedded engine) uses a private repository aggregate instead of the global one.
+        """
+        return logstore.append(run_id, level, message, _repos=self.repos,
+                              _settings=self.settings, **fields)
+
     def _chown(self, path: Path, identity: Optional[runuser.RunIdentity] = None) -> None:
         """chown a run-level path to the step identity; failure does not block (the step's
         own preflight/guard reports the real permission problem)."""
@@ -739,6 +748,33 @@ class Engine:
             _log.warning("could not hand %d workspace entries to %s",
                          failures, ident.user)
 
+    def _restore_workspace_if_missing(self, run_id: str, workspace: Path) -> bool:
+        """Recreate a missing workspace and restore the run's declared artifacts into it.
+
+        Returns True when the workspace had to be recreated (callers should then hand the
+        restored tree to the run identity with a full sweep). Non-artifact temporary files
+        are not recoverable across instances by design; declared artifacts are copied back
+        from the configured artifact store (local or GCS) via their metadata rows.
+        """
+        if workspace.exists():
+            return False
+        workspace.mkdir(parents=True, exist_ok=True)
+        restored: List[str] = []
+        try:
+            restored = self.repos.artifacts.restore_to_workspace(run_id, workspace)
+        except Exception as exc:      # noqa: BLE001 - best effort; steps report real errors
+            _log.warning("Failed to restore artifacts for run %s: %s", run_id, exc)
+        if restored:
+            self._log(run_id, "info",
+                      f"Workspace was missing on this instance; recreated it and restored "
+                      f"{len(restored)} declared artifact(s): " + ", ".join(restored[:10])
+                      + (" …" if len(restored) > 10 else ""))
+        else:
+            self._log(run_id, "info",
+                      "Workspace was missing on this instance; recreated it (no declared "
+                      "artifacts to restore)")
+        return True
+
     def _next_seq(self, run_id: str, n: int = 1) -> int:
         """Allocate n contiguous context sequence numbers for a run, returning the first."""
         with self._ctx_lock:
@@ -799,7 +835,7 @@ class Engine:
         """
         run_id = uuid.uuid4().hex[:12]
         cancel = threading.Event()
-        sha = self._snapshot(run_id, wf, snapshot_text)
+        snapshot_yaml, sha = self._snapshot(run_id, wf, snapshot_text)
         app_id = application_id or "default"
         # Check the quota under the lock: there must be no window between `count_active()`
         # and the INSERT, otherwise N concurrent requests all read the same active count,
@@ -823,6 +859,7 @@ class Engine:
                                    application_id=app_id,
                                    workflow_rev=workflow_rev or "",
                                    workflow_sha256=sha,
+                                   workflow_yaml=snapshot_yaml,
                                    actor=actor, actor_id=actor_id,
                                    actor_source=actor_source)
         # Event delivery is filtered by application (Phase-3 review issue 5): events carry
@@ -847,12 +884,13 @@ class Engine:
         cancel = threading.Event()
         with self._lock:
             self._cancels[run_id] = cancel
-        sha = self._snapshot(run_id, wf, snapshot_text)
+        snapshot_yaml, sha = self._snapshot(run_id, wf, snapshot_text)
         self.repos.runs.create(run_id, wf.name, wf.path or "", params or {},
                                self._effective_backend(),
                                application_id=application_id or "default",
                                workflow_rev=workflow_rev or "",
                                workflow_sha256=sha,
+                               workflow_yaml=snapshot_yaml,
                                actor=actor, actor_id=actor_id,
                                actor_source=actor_source)
         events.bind_run(run_id, application_id or "default")
@@ -869,9 +907,14 @@ class Engine:
         return self.repos.runs.get(run_id) or {"id": run_id}
 
     def _snapshot(self, run_id: str, wf: Workflow,
-                  snapshot_text: Optional[str] = None) -> str:
-        """Persist this run's workflow snapshot and return its sha256 ('' when empty)."""
-        from .services.workflow_snapshot import write_snapshot
+                  snapshot_text: Optional[str] = None) -> Tuple[str, str]:
+        """Prepare this run's workflow snapshot: returns (raw yaml, sha256).
+
+        The raw text is stored in `runs.workflow_yaml` by the caller's `runs.create(...)` so
+        every instance can read it; writing `run_dir/workflow.yml` stays a best-effort local
+        cache for compatibility. Empty text returns ("", "").
+        """
+        from .services.workflow_snapshot import sha256_text, write_snapshot
 
         text = snapshot_text
         if text is None:
@@ -881,8 +924,10 @@ class Engine:
             except OSError:
                 text = ""
         if not text:
-            return ""
-        return write_snapshot(self.settings, run_id, text)
+            return "", ""
+        sha = sha256_text(text)
+        write_snapshot(self.settings, run_id, text)
+        return text, sha
 
     def submit_rerun(self, wf: Workflow, run_id: str, stage: str, step: str,
                      params: Optional[Dict[str, Any]] = None,
@@ -946,7 +991,7 @@ class Engine:
             ev.set()
         if not changed and ev is None:
             return False
-        logstore.append(run_id, "warn", "Cancel requested, stopping...")
+        self._log(run_id, "warn", "Cancel requested, stopping...")
         incr("runs_cancel_requested")
         self._wake(run_id)
         return True
@@ -968,26 +1013,26 @@ class Engine:
             return False
         run = self.repos.runs.get(run_id)
         if not run or run["status"] in TERMINAL:
-            logstore.append(
+            self._log(
                 run_id, "warn",
                 f"[step:{step_name}] run is no longer executing, ignoring this trigger",
                 stage=stage_name, step=step_name)
             return False
         if self._step_declares_inputs(target):
-            logstore.append(
+            self._log(
                 run_id, "warn",
                 f"[step:{step_name}] this step declares inputs, use the input submission"
                 f" API instead (trigger without inputs is rejected)",
                 stage=stage_name, step=step_name)
             return False
         if not self.repos.steps.approve(target["id"], by=by):
-            logstore.append(
+            self._log(
                 run_id, "warn",
                 f"[step:{step_name}] step is not waiting for approval (status="
                 f"{target.get('status')}), nothing to release",
                 stage=stage_name, step=step_name)
             return False
-        logstore.append(
+        self._log(
             run_id, "info", f"[step:{step_name}] manual trigger (trigger=manual)",
             stage=stage_name, step=step_name)
         self._wake(run_id)
@@ -1061,7 +1106,7 @@ class Engine:
         self.repos.steps.approve(step_id, by=by)
 
         shown = ", ".join(f"{k}={v}" for k, v in normalized.items()) or "(no fields)"
-        logstore.append(
+        self._log(
             run_id, "info",
             f"[step:{step_name}] inputs submitted, step released: {shown}",
             stage=stage_name, step=step_name)
@@ -1243,7 +1288,7 @@ class Engine:
                 time.sleep(0.05)
         except Exception as exc:
             _log.exception("engine error in run %s", run_id)
-            logstore.append(run_id, "error",
+            self._log(run_id, "error",
                             f"Engine error: {exc}\n{traceback.format_exc(limit=5)}")
             self.repos.runs.update(run_id, status="failed", finished_at=_now(),
                                    phase="finished", message=f"Engine error: {exc}")
@@ -1331,7 +1376,7 @@ class Engine:
         wf = self._workflow_of(run_id, run)
         if wf is None:
             message = "Workflow snapshot is missing or invalid, cannot continue"
-            logstore.append(run_id, "error", message)
+            self._log(run_id, "error", message)
             self.repos.runs.update(run_id, status="failed", finished_at=_now(),
                                    phase="finished", owner="", lease_until="",
                                    message=message)
@@ -1361,7 +1406,7 @@ class Engine:
             if _past_deadline(attempt_started, float(wf.timeout)):
                 self.repos.runs.mark_timed_out(run_id)
                 cancel.set()
-                logstore.append(
+                self._log(
                     run_id, "error",
                     f"workflow total timeout {wf.timeout}s reached, terminating the run...")
                 events.emit(run_id, "run", run=self.repos.runs.get(run_id))
@@ -1373,7 +1418,7 @@ class Engine:
         if run.get("phase") == "created":
             error = self._prepare(run_id, run, wf)
             if error:
-                logstore.append(run_id, "error", f"Preflight failed: {error}")
+                self._log(run_id, "error", f"Preflight failed: {error}")
                 self.repos.runs.update(run_id, status="failed", finished_at=_now(),
                                        phase="finished", owner="", lease_until="",
                                        message=error)
@@ -1396,7 +1441,7 @@ class Engine:
         from .services.workflow_snapshot import load_snapshot
 
         wf = load_snapshot(self.settings, run_id,
-                           source_path=run.get("workflow_path") or "")
+                           source_path=run.get("workflow_path") or "", repos=self.repos)
         if wf is not None:
             self._run_workflows[run_id] = wf
         return wf
@@ -1447,7 +1492,7 @@ class Engine:
                        if timeout else "Approval gate expired without a response")
             if not self.repos.steps.unpark_expired(row["id"], message):
                 continue                  # answered between the scan and the update
-            logstore.append(run_id, "error", f"[step:{row['name']}] {message}", step=row["name"])
+            self._log(run_id, "error", f"[step:{row['name']}] {message}", step=row["name"])
             events.emit(run_id, "step", step=row["name"])
 
     def _prepare(self, run_id: str, run: Dict[str, Any], wf: Workflow) -> str:
@@ -1500,7 +1545,7 @@ class Engine:
         if tool_error:
             return tool_error
         if tools:
-            logstore.append(run_id, "info",
+            self._log(run_id, "info",
                             "tools: " + ", ".join(f"{n}={p}" for n, p in tools.items()))
         self._register_protected_vars(run_id, wf, params)
         # Checked here, injected later: `_rerun_variables` resolves the table again for the
@@ -1510,7 +1555,7 @@ class Engine:
         self._ctx_views[run_id] = ctx_view
 
         gauge("runs_active", len(self.active_runs()))
-        logstore.append(
+        self._log(
             run_id, "info",
             f"workflow `{wf.name}` started · backend={self._effective_backend()}"
             f" · workspace={workspace}",
@@ -1610,7 +1655,7 @@ class Engine:
         self.repos.stages.update(stage_id, status="pending", message="", started_at=None,
                                  finished_at=None, duration_ms=None)
         self._emit_stage(run_id, stage_id)
-        logstore.append(run_id, "warn",
+        self._log(run_id, "warn",
                         f"===== on_failure stage [{stage.name}] re-opened =====",
                         stage=stage.name)
 
@@ -1633,7 +1678,7 @@ class Engine:
             if bad:
                 message = dependency_message(bad)
                 self._settle_skipped(run_id, stage, stage_id, "skipped", message)
-                logstore.append(run_id, "warn", f"[stage:{stage.name}] skipped — {message}",
+                self._log(run_id, "warn", f"[stage:{stage.name}] skipped — {message}",
                                 stage=stage.name)
                 results[stage.name] = "skipped"
                 # "busy", not "idle": the stage moved, and the run still owes a verdict.
@@ -1657,7 +1702,7 @@ class Engine:
             if not cond:
                 message = f"when condition not met: {stage.when}"
                 self._settle_skipped(run_id, stage, stage_id, "skipped", message)
-                logstore.append(run_id, "info", f"[stage:{stage.name}] skipped — when false",
+                self._log(run_id, "info", f"[stage:{stage.name}] skipped — when false",
                                 stage=stage.name)
                 results[stage.name] = "skipped"
                 return "busy"
@@ -1669,7 +1714,7 @@ class Engine:
             self.repos.stages.update(stage_id, status="running", started_at=_now(),
                                      message="")
             self._emit_stage(run_id, stage_id)
-            logstore.append(run_id, "info", f"===== stage [{stage.name}] start =====",
+            self._log(run_id, "info", f"===== stage [{stage.name}] start =====",
                             stage=stage.name)
             row = self.repos.stages.get(stage_id) or dict(row, status="running")
 
@@ -1725,6 +1770,24 @@ class Engine:
                 continue
             return idx, layer, states
         return None, None, []
+
+    def _mirror_gate_wait(self, run_id: str, stage_id: str) -> None:
+        """Mirror a parked approval gate onto its stage and run.
+
+        The execution layer is over once a step parks (no worker is held), so both rows must
+        read `waiting` like the step. Doing it right after the park, before the next scheduler
+        tick, keeps observers from seeing a waiting step under a `running` release. Idempotent:
+        a status already written by the sole-step fast path or an earlier mirror is left alone.
+        """
+        stage = self.repos.stages.get(stage_id)
+        if stage and stage.get("status") != "waiting":
+            self.repos.stages.update(stage_id, status="waiting")
+            self._emit_stage(run_id, stage_id)
+        run = self.repos.runs.get(run_id)
+        if not run or run.get("status") in TERMINAL or run.get("status") == "waiting":
+            return
+        self.repos.runs.update(run_id, status="waiting")
+        events.emit(run_id, "run", run=self.repos.runs.get(run_id))
 
     def _dispatch_layer(self, run_id: str, stage: Stage, layer_idx: int) -> str:
         """Hand one layer to the pool and return immediately.
@@ -1808,7 +1871,7 @@ class Engine:
         except Exception as exc:      # noqa: BLE001 - a bad layer must not kill the scheduler
             _log.exception("layer task failed run=%s stage=%s layer=%s",
                            run_id, stage_name, layer_idx)
-            logstore.append(run_id, "error",
+            self._log(run_id, "error",
                             f"Layer execution error: {exc}\n{traceback.format_exc(limit=5)}")
         finally:
             with self._lock:
@@ -1863,7 +1926,7 @@ class Engine:
                      else "Some step failed"),
         )
         self._emit_stage(run_id, stage_id)
-        logstore.append(
+        self._log(
             run_id, "info" if status == "success" else "error",
             f"===== stage [{stage.name}] end: {status} =====", stage=stage.name,
         )
@@ -1888,7 +1951,7 @@ class Engine:
             except (artifacts_mod.ArtifactSecretError, artifacts_mod.ArtifactPathError) as exc:
                 # The stage has already reached its verdict; refusing the copies and saying so
                 # is the right blast radius here. A step-level declaration fails the step.
-                logstore.append(run_id, "error", str(exc), stage=stage.name)
+                self._log(run_id, "error", str(exc), stage=stage.name)
                 saved = []
             for rec in saved:
                 events.emit(run_id, "artifact", artifact=rec)
@@ -1947,7 +2010,7 @@ class Engine:
         # "canceled" -- otherwise every restart would destroy the runs it was supposed to
         # continue.
         if cancel.is_set() and not run.get("cancel_requested") and not timed_out:
-            logstore.append(run_id, "warn",
+            self._log(run_id, "warn",
                             "Run interrupted by service shutdown, it will resume on restart")
             self.repos.runs.update(run_id, status="pending", phase="prepared",
                                    owner="", lease_until="")
@@ -1977,7 +2040,7 @@ class Engine:
             message=message, owner="", lease_until="",
         )
         finished = self.repos.runs.get(run_id)
-        logstore.append(run_id, "info", f"workflow finished: {final}")
+        self._log(run_id, "info", f"workflow finished: {final}")
         observe("run_duration_ms",
                 _elapsed_ms(run.get("attempt_started_at") or run.get("started_at")) or 0,
                 status=final)
@@ -2042,7 +2105,7 @@ class Engine:
         n = notify_svc.notify_run(run, wf, event, repos=self.repos,
                                   settings=self.settings, failed_step=failed_step)
         if n:
-            logstore.append(run_id, "info", f"dispatched {n} notifications (event {event})")
+            self._log(run_id, "info", f"dispatched {n} notifications (event {event})")
 
     def _last_was_failure(self, wf_name: str, current_run_id: str) -> bool:
         """Whether the previous completed run of the same workflow failed (for the recovered check)."""
@@ -2085,7 +2148,7 @@ class Engine:
             self._rerun(run_id, wf, params, cancel, stage, step, include_downstream)
         except Exception as exc:
             _log.exception("rerun error in run %s", run_id)
-            logstore.append(run_id, "error",
+            self._log(run_id, "error",
                             f"Rerun error: {exc}\n{traceback.format_exc(limit=5)}")
             self.repos.runs.update(run_id, status="failed", finished_at=_now(),
                                    message=f"Rerun error: {exc}")
@@ -2140,17 +2203,18 @@ class Engine:
             step_index[(stage_name_by_id.get(row["stage_id"], ""), row["name"])] = row
 
         def _abort(message: str) -> None:
-            logstore.append(run_id, "error", f"Rerun aborted: {message}")
+            self._log(run_id, "error", f"Rerun aborted: {message}")
             self.repos.runs.update(run_id, status="failed", finished_at=_now(),
                                    message=message)
             run = self.repos.runs.get(run_id)
             events.emit(run_id, "run", run=run)
             events.emit(run_id, "done", run=run)
 
-        if not workspace.exists():
-            # removed by retention / deletion: fail loudly, do not silently run an empty shell
-            _abort("Workspace has been cleaned up, cannot rerun")
-            return
+        # A rerun may land on a different instance or after the local workspace was purged.
+        # Recreate it and restore declared artifacts from the artifact store instead of
+        # aborting: the workflow history and context are in PostgreSQL, so the rerun can
+        # still proceed.
+        recreated = self._restore_workspace_if_missing(run_id, workspace)
 
         # A rerun reuses the previous attempt's workspace. If that attempt ran before the
         # privilege drop was enabled (or under another run user), the tree is not owned by the
@@ -2204,7 +2268,7 @@ class Engine:
         self.repos.runs.update(run_id, status="running", finished_at=None,
                                duration_ms=None, message="")
         events.emit(run_id, "run", run=self.repos.runs.get(run_id))
-        logstore.append(
+        self._log(
             run_id, "info",
             f"Rerun {stage_name}/{step_name} · "
             + (f"{len(hit) - 1} downstream steps · " if include_downstream
@@ -2233,7 +2297,7 @@ class Engine:
         cred_error = self._preflight_credentials(run_id, wf)
         preflight_error = tool_error or cred_error
         if preflight_error:
-            logstore.append(run_id, "error", f"Preflight failed: {preflight_error}")
+            self._log(run_id, "error", f"Preflight failed: {preflight_error}")
             self.repos.runs.update(run_id, status="failed", finished_at=_now(),
                                    duration_ms=_ms(started), message=preflight_error)
             run = self.repos.runs.get(run_id)
@@ -2268,7 +2332,7 @@ class Engine:
                                        "skipped", msg)
                 self.repos.stages.update(stage_id, status="skipped", message=msg)
                 results[stage.name] = "skipped"
-                logstore.append(run_id, "warn", f"[stage:{stage.name}] skipped — {msg}",
+                self._log(run_id, "warn", f"[stage:{stage.name}] skipped — {msg}",
                                 stage=stage.name)
                 self._emit_stage(run_id, stage_id)
                 continue
@@ -2293,7 +2357,7 @@ class Engine:
                                        "skipped", msg)
                 self.repos.stages.update(stage_id, status="skipped", message=msg)
                 results[stage.name] = "skipped"
-                logstore.append(run_id, "info", f"[stage:{stage.name}] skipped — {msg}",
+                self._log(run_id, "info", f"[stage:{stage.name}] skipped — {msg}",
                                 stage=stage.name)
                 self._emit_stage(run_id, stage_id)
                 continue
@@ -2314,7 +2378,7 @@ class Engine:
             stage_started = time.time()
             self.repos.stages.update(stage_id, status="running", started_at=_now())
             self._emit_stage(run_id, stage_id)
-            logstore.append(run_id, "info", f"===== stage [{stage.name}] rerun start =====",
+            self._log(run_id, "info", f"===== stage [{stage.name}] rerun start =====",
                             stage=stage.name)
 
             parallel = stage.is_parallel(settings.stage_parallel_default)
@@ -2339,12 +2403,13 @@ class Engine:
                 # a click, and a rerun is not an exception. Everything it needs is already in
                 # the rows (hit steps reset to pending, this stage running), so the scheduler
                 # continues exactly where this function stops.
-                logstore.append(run_id, "info",
-                                f"===== stage [{stage.name}] paused at an approval gate =====",
-                                stage=stage.name)
+                self._mirror_gate_wait(run_id, stage_id)
                 self.repos.runs.update(run_id, status="waiting", phase="prepared",
                                        finished_at=None, duration_ms=None,
                                        owner="", lease_until="")
+                self._log(run_id, "info",
+                                f"===== stage [{stage.name}] paused at an approval gate =====",
+                                stage=stage.name)
                 self._wake(run_id)
                 return
             statuses = [r.status for r in step_results]
@@ -2358,7 +2423,7 @@ class Engine:
                 else "Some step failed",
             )
             self._emit_stage(run_id, stage_id)
-            logstore.append(
+            self._log(
                 run_id, "info" if status == "success" else "error",
                 f"===== stage [{stage.name}] rerun end: {status} =====", stage=stage.name,
             )
@@ -2378,7 +2443,7 @@ class Engine:
                     )
                     self._harden_artifacts(run_id, saved)
                 except artifacts_mod.ArtifactSecretError as exc:
-                    logstore.append(run_id, "error", str(exc), stage=stage.name)
+                    self._log(run_id, "error", str(exc), stage=stage.name)
                     saved = []
                 for rec in saved:
                     events.emit(run_id, "artifact", artifact=rec)
@@ -2400,7 +2465,7 @@ class Engine:
                     continue
                 self.repos.stages.update(stage_id, status="running", started_at=_now())
                 self._emit_stage(run_id, stage_id)
-                logstore.append(run_id, "warn",
+                self._log(run_id, "warn",
                                 f"===== on_failure stage [{stage.name}] rerun start =====",
                                 stage=stage.name)
                 started_at = time.time()
@@ -2442,7 +2507,7 @@ class Engine:
             else (failure_message or "Rerun finished, all stages succeeded"),
         )
         run = self.repos.runs.get(run_id)
-        logstore.append(run_id, "info", f"Rerun finished: {final}")
+        self._log(run_id, "info", f"Rerun finished: {final}")
         incr("runs_rerun_finished", status=final)
         events.emit(run_id, "run", run=run)
         events.emit(run_id, "done", run=run)
@@ -2619,7 +2684,8 @@ class Engine:
             try:
                 res = self._run_step(run_id, stage_id, positions[st.name], st, variables,
                                      workspace, cancel, stage, wf_env, wf_creds, wf_dir,
-                                     ctx_view, wf_user_creds=wf_user_creds)
+                                     ctx_view, wf_user_creds=wf_user_creds,
+                                     sole_in_layer=(len(runnable) == 1))
             except Exception as exc:   # noqa: BLE001 - a raising step must not strand the run
                 # Same contract as the parallel branch below. Without it an exception thrown
                 # outside the module-execution try (a template error, for instance) escapes
@@ -2639,7 +2705,8 @@ class Engine:
                     ex.submit(self._run_step, run_id, stage_id, positions[st.name], st,
                               dict(variables), workspace, cancel, stage, wf_env, wf_creds,
                               wf_dir, _ctx_snapshot(ctx_view),
-                              wf_user_creds=wf_user_creds): st
+                              wf_user_creds=wf_user_creds,
+                              sole_in_layer=(len(runnable) == 1)): st
                     for st in runnable
                 }
                 # `as_completed`, not "in submission order": a finished step must not wait for
@@ -2658,6 +2725,13 @@ class Engine:
                                              res.status_for_context, res.ctx, ctx_view)
 
         self._merge_layer(layer, results, variables)
+        # Parallel layer: one step may park behind a gate while siblings still run. Only once
+        # the whole layer is done is the run really waiting; mirror it now rather than waiting
+        # for the next scheduler tick (and for the sole-step fast path this is a no-op).
+        if (not cancel.is_set()
+                and any((results.get(s.name) or StepResult("")).status == "waiting"
+                        for s in layer)):
+            self._mirror_gate_wait(run_id, stage_id)
 
     def _fail_crashed_step(self, run_id: str, stage_id: str, stage: Stage, step: Step,
                            position: int, exc: BaseException) -> StepResult:
@@ -2673,7 +2747,7 @@ class Engine:
             step.module or f"playbook:{step.playbook}", {}, position)
         message = f"crashed: {exc}"
         self._update_step(run_id, stage_id, step_id, status="failed", message=message)
-        logstore.append(run_id, "error", f"step [{step.name}] crashed: {exc}",
+        self._log(run_id, "error", f"step [{step.name}] crashed: {exc}",
                         stage=stage.name, step=step.name)
         res = StepResult("failed")
         res.ctx = self._ctx_payload(step, "failed", None, run_id)
@@ -2773,12 +2847,19 @@ class Engine:
         summaries: List[Dict[str, Any]] = []
         changed = False
         failed = False
+        canceled = False
         last_rc = 0
         last_msg = ""
         last_result: Optional[ModuleResult] = None
 
         for task in tasks:
             if ctx.cancel is not None and ctx.cancel.is_set():
+                # Cancelled before this task started (possibly before the very first one):
+                # the empty aggregate must not read as a successful step. `_run_step` turns a
+                # failed result with cancel set into `canceled`.
+                canceled = True
+                failed = True
+                last_msg = "Canceled"
                 break
             label = self._task_label(task)
 
@@ -2786,14 +2867,14 @@ class Engine:
                 try:
                     cond = templating.render_condition(task.when, step_vars)
                 except Exception as exc:
-                    logstore.append(run_id, "error",
+                    self._log(run_id, "error",
                                     f"task [{label}] when evaluation failed: {exc}",
                                     stage=stage.name, step=step.name)
                     failed = True
                     last_msg = f"task [{label}] when evaluation failed: {exc}"
                     break
                 if not cond:
-                    logstore.append(run_id, "info",
+                    self._log(run_id, "info",
                                     f"· task [{label}] skipped (when not satisfied)",
                                     stage=stage.name, step=step.name)
                     summaries.append({"name": label, "module": task.module or "",
@@ -2814,11 +2895,11 @@ class Engine:
 
             for ln in (result.stdout or "").splitlines():
                 if ln.strip():
-                    logstore.append(run_id, "info", ln,
+                    self._log(run_id, "info", ln,
                                     stage=stage.name, step=step.name, stream="stdout")
             for ln in (result.stderr or "").splitlines():
                 if ln.strip():
-                    logstore.append(run_id, "error", ln,
+                    self._log(run_id, "error", ln,
                                     stage=stage.name, step=step.name, stream="stderr")
             incr("steps_executed", module=str(task.module or task.playbook or ""),
                  backend=result.backend)
@@ -2842,15 +2923,15 @@ class Engine:
             if result.failed:
                 if not task.ignore_errors:
                     failed = True
-                    logstore.append(run_id, "error",
+                    self._log(run_id, "error",
                                     f"task [{label}] failed: {result.msg or 'rc != 0'}",
                                     stage=stage.name, step=step.name)
                     break
-                logstore.append(run_id, "warn",
+                self._log(run_id, "warn",
                                 f"task [{label}] failed but ignored (ignore_errors)",
                                 stage=stage.name, step=step.name)
 
-        if len(tasks) == 1 and last_result is not None:
+        if len(tasks) == 1 and last_result is not None and not canceled:
             return last_result
         return ModuleResult(
             rc=last_rc,
@@ -2869,19 +2950,24 @@ class Engine:
                   wf_dir: Optional[str] = None,
                   ctx_view: Optional[Dict[str, Any]] = None,
                   wf: Optional[Workflow] = None,
-                  wf_user_creds: Optional[List[str]] = None) -> StepResult:
+                  wf_user_creds: Optional[List[str]] = None,
+                  sole_in_layer: bool = False) -> StepResult:
         step_id = f"{stage_id}-{position}-{step.name}"
         try:
             identity = self._identity_for_run(run_id)
         except Exception as exc:  # noqa: BLE001 - fail the step closed, never fall back
             message = f"execution identity unavailable: {exc}"
-            logstore.append(run_id, "error", f"step [{step.name}] failed: {message}",
+            self._log(run_id, "error", f"step [{step.name}] failed: {message}",
                             stage=stage.name, step=step.name)
             self._update_step(run_id, stage_id, step_id, status="failed",
                               finished_at=_now(), message=message[:500])
             res = StepResult("failed")
             res.ctx = self._ctx_payload(step, "failed", None, run_id)
             return res
+        # A resumed run or rerun can reach this step on an instance without the first
+        # attempt's local workspace. Recreate it and restore declared artifacts before the
+        # step starts writing; non-artifact temp files are expected to be lost with the node.
+        recreated = self._restore_workspace_if_missing(run_id, workspace)
         # Cheap safety net before every attempt: a workspace re-created by another code path,
         # left over from an earlier run user, or resumed without passing _prepare / _rerun
         # (restart recovery, approval resume) must not surface as Permission denied on a
@@ -2893,7 +2979,7 @@ class Engine:
             # running step loop the cheap top-level scan is enough and avoids walking a large
             # checkout on every step.
             key = str(workspace)
-            if key in self._handed_over:
+            if key in self._handed_over and not recreated:
                 self._ensure_workspace(workspace, shallow=True, identity=identity)
             else:
                 self._ensure_workspace(workspace, identity=identity)
@@ -2989,7 +3075,7 @@ class Engine:
                     previous = self.repos.contexts.inputs_by_step(
                         run_id, stage.name, step.name)
                     if previous:
-                        logstore.append(
+                        self._log(
                             run_id, "info",
                             f"[step:{step.name}] prefilled values from the last submission: "
                             + ", ".join(f"{k}={v}" for k, v in previous.items())
@@ -2998,12 +3084,18 @@ class Engine:
                 deadline = ""
                 if self.settings.manual_gate_timeout and self.settings.manual_gate_timeout > 0:
                     deadline = _lease(self.settings.manual_gate_timeout)
+                # When this is the only runnable step of the layer, write the stage/run
+                # `waiting` mirror first: then an observer that sees the step parked can never
+                # observe a stale `running` run. For a parallel layer with siblings still
+                # running the mirror is written by `_run_one_layer` once the layer is done.
+                if sole_in_layer and not cancel.is_set():
+                    self._mirror_gate_wait(run_id, stage_id)
                 # `park` writes waiting + deadline and drops the execution lease in one UPDATE.
                 # Returning here is what frees the thread: the layer task ends, the scheduler
                 # sees a waiting step and idles, and an approval wakes it again days later.
                 self.repos.steps.park(step_id, deadline)
                 self._emit_step(run_id, stage_id, step_id)
-                logstore.append(run_id, "info",
+                self._log(run_id, "info",
                                 f"[step:{step.name}] {wait_msg}",
                                 stage=stage.name, step=step.name)
                 return StepResult("waiting")
@@ -3026,7 +3118,7 @@ class Engine:
                             ensure_ascii=False, default=str))
                 else:
                     self._emit_step(run_id, stage_id, step_id)
-                logstore.append(
+                self._log(
                     run_id, "info",
                     f"[step:{step.name}] inputs received: "
                     + (", ".join(f"{k}={v}" for k, v in own.items()) or "(no fields)"),
@@ -3087,7 +3179,7 @@ class Engine:
             base_path = str(env.get("PATH") or os.environ.get("PATH") or "")
             env["PATH"] = toolchain.prepend_path(base_path, tool_dirs)
         if dropped:
-            logstore.append(
+            self._log(
                 run_id, "warn",
                 "ignored reserved env keys from the workflow (the platform owns them): "
                 + ", ".join(sorted(dropped)),
@@ -3106,7 +3198,7 @@ class Engine:
                 try:
                     bundle.start_artifact_broker(settings=self.settings, repos=self.repos)
                 except Exception as exc:  # noqa: BLE001 - a broker failure must not crash the run
-                    logstore.append(run_id, "warn",
+                    self._log(run_id, "warn",
                                     f"artifact download channel could not start: {exc}",
                                     stage=stage.name, step=step.name)
                 env.update(bundle.env())
@@ -3126,7 +3218,7 @@ class Engine:
 
                 self._update_step(run_id, stage_id, step_id, status="running",
                                   started_at=_now(), attempt=attempt)
-                logstore.append(
+                self._log(
                     run_id, "info",
                     f"--- step [{step.name}] ({len(tasks)} tasks, attempt {attempt}/{attempts}) ---",
                     stage=stage.name, step=step.name,
@@ -3172,12 +3264,12 @@ class Engine:
                     return res
 
                 if result.failed:
-                    logstore.append(run_id, "error",
+                    self._log(run_id, "error",
                                     f"step [{step.name}] failed: {result.msg or 'rc != 0'}",
                                     stage=stage.name, step=step.name)
                     if attempt < attempts:
                         delay = _retry_delay_for(step, attempt)
-                        logstore.append(run_id, "warn",
+                        self._log(run_id, "warn",
                                         f"retrying in {delay:.1f}s (retry {attempt}/{attempts - 1}, "
                                         f"backoff={step.retry_backoff})...",
                                         stage=stage.name, step=step.name)
@@ -3195,7 +3287,7 @@ class Engine:
                             + (" (ignored)" if step.ignore_errors else "")),
                     )
                     if step.ignore_errors:
-                        logstore.append(run_id, "warn", f"step [{step.name}] failed but ignored",
+                        self._log(run_id, "warn", f"step [{step.name}] failed but ignored",
                                         stage=stage.name, step=step.name)
                         try:
                             named = self._finish_step_artifacts(run_id, stage_id, step_id, step,
@@ -3302,11 +3394,11 @@ class Engine:
                 # produced also defeated the producer's own fallback to `view["inputs"]`.
                 inputs=inputs)
         except Exception as exc:  # noqa: BLE001 - a broken context must not crash the run
-            logstore.append(run_id, "error", f"cannot write the script context: {exc}",
+            self._log(run_id, "error", f"cannot write the script context: {exc}",
                             stage=stage.name, step=step.name)
             return None
         for warning in bundle.warnings:
-            logstore.append(run_id, "warn", warning, stage=stage.name, step=step.name)
+            self._log(run_id, "warn", warning, stage=stage.name, step=step.name)
         return bundle
 
     def _register_protected_vars(self, run_id: str, wf: Workflow,
@@ -3336,7 +3428,7 @@ class Engine:
         if (key, source) in seen:
             return
         seen.add((key, source))
-        logstore.append(
+        self._log(
             run_id, "warn",
             f"step [{step.name}] {source} tried to overwrite input variable `{key}`, ignored"
             f" (wf.vars / launch params / built-ins may not be overwritten by a step)",
@@ -3409,7 +3501,7 @@ class Engine:
             "artifacts": dict(variables.get("artifacts") or {}),
             "inputs": self.repos.contexts.inputs_view(run_id),
         }
-        logstore.append(run_id, "info",
+        self._log(run_id, "info",
                         f"context initialized: {len(variables)} variables")
         return view
 
@@ -3615,7 +3707,7 @@ class Engine:
             # value of a register / set_fact / outputs key. Only the former can name its origin;
             # calling `.get` on a string is what used to kill the layer task.
             if isinstance(prev, dict) and prev.get("step") not in (None, step_name):
-                logstore.append(
+                self._log(
                     run_id, "warn",
                     f"context key `{key}` overwritten by stage[{stage}] step[{step_name}]"
                     f" (previous value came from step[{prev.get('step')}])",
@@ -3711,7 +3803,7 @@ class Engine:
         shown = list(names)
         if user_names:
             shown += [f"{n} ← user:{label or actor_id}" for n in user_names]
-        logstore.append(run_id, "info",
+        self._log(run_id, "info",
                         f"credential preflight passed: {', '.join(shown)}")
         return ""
 
@@ -3797,7 +3889,7 @@ class Engine:
                     pass
         if resolved.warnings:
             for w in resolved.warnings:
-                logstore.append(run_id, "warn", w)
+                self._log(run_id, "warn", w)
         return resolved
 
     def _artifact_patterns(self, items: Any,
@@ -3827,7 +3919,7 @@ class Engine:
                 continue
             seen.add(old)
             new = templating.RENAMED_CTX.get(old, "")
-            logstore.append(run_id, "warn",
+            self._log(run_id, "warn",
                             f"`{old}` is deprecated (first seen at {where}); use `{new}` "
                             f"instead. `{old}` still works in 2.16 and will be removed in 3.0.")
 
@@ -3844,7 +3936,7 @@ class Engine:
         success.
         """
         msg = str(exc)
-        logstore.append(run_id, "error", msg, stage=stage.name, step=step.name)
+        self._log(run_id, "error", msg, stage=stage.name, step=step.name)
         self._update_step(run_id, stage_id, step_id, status="failed", finished_at=_now(),
                           message=redact.mask_text(run_id, msg[:500]))
         res = StepResult("failed")
@@ -3936,7 +4028,7 @@ class Engine:
 
     def _on_line(self, run_id: str, stage: str, step: str, stream: str, line: str) -> None:
         level = "error" if stream == "stderr" else "info"
-        rec = logstore.append(run_id, level, line, stage=stage, step=step, stream=stream)
+        rec = self._log(run_id, level, line, stage=stage, step=step, stream=stream)
         events.emit(run_id, "log", log=rec)
 
     # ------------------------------------------------------------ backend choice
@@ -4080,7 +4172,7 @@ class Engine:
             degradable = (result.data.get("_no_result")
                           or (result.failed and result.rc in (124, 127)))
             if degradable and not backend_local.can_execute(str(step.module or "")):
-                logstore.append(
+                self._log(
                     ctx.run_id, "warn",
                     "The built-in executor does not support this module either, keeping the "
                     "original ansible error (no fallback)",
@@ -4088,7 +4180,7 @@ class Engine:
                 )
                 return result
             if degradable:
-                logstore.append(
+                self._log(
                     ctx.run_id, "warn",
                     f"ansible backend returned no valid result, falling back to the built-in "
                     f"executor: {result.msg}",

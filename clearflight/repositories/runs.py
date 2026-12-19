@@ -15,8 +15,8 @@ from ..core.db import ConnectionPool
 RUN_FIELDS = {
     "workflow", "workflow_path", "status", "backend", "params_json", "created_at",
     "started_at", "finished_at", "duration_ms", "message", "request_id",
-    # Runtime workflow snapshot coordinates (content lives in run_dir/workflow.yml, the DB
-    # only stores the location)
+    # Runtime workflow snapshot coordinates (content lives in runs.workflow_yaml, with the
+    # per-run workflow.yml kept as a local cache/fallback for rows written before m0013)
     "workflow_rev", "workflow_sha256",
     # How the manual gate was released on the first launch (1=auto 0=wait for trigger),
     # reused on rerun
@@ -100,23 +100,38 @@ class RunRepository:
                backend: str, request_id: str = "", application_id: str = "default",
                workflow_rev: str = "", workflow_sha256: str = "",
                actor: str = "", actor_id: str = "",
-               actor_source: str = "") -> None:
+               actor_source: str = "", workflow_yaml: str = "") -> None:
         """Create a run. The actor triple is immutable once the run starts.
 
         `auto_approve` stays in the table for historical rows (runs created before approval
         became a workflow declaration); new rows are written with 1 and nothing reads it.
+        `workflow_yaml` is the raw workflow text this run executes; it is stored in the
+        database so any instance can read the snapshot.
         """
         with self.pool.transaction() as conn:
             conn.execute(
                 "INSERT INTO runs(id, application_id, workflow, workflow_path, status, backend,"
                 " params_json, created_at, message, request_id, workflow_rev, workflow_sha256,"
-                " auto_approve, actor, actor_id, actor_source)"
-                " VALUES(%s,%s,%s,%s,'pending',%s,%s,%s,'',%s,%s,%s,1,%s,%s,%s)",
+                " workflow_yaml, auto_approve, actor, actor_id, actor_source)"
+                " VALUES(%s,%s,%s,%s,'pending',%s,%s,%s,'',%s,%s,%s,%s,1,%s,%s,%s)",
                 (run_id, application_id, workflow, workflow_path, backend,
                  _json(params or {}), _now(), request_id,
-                 workflow_rev or "", workflow_sha256 or "",
+                 workflow_rev or "", workflow_sha256 or "", workflow_yaml or "",
                  actor or "", actor_id or "", actor_source or ""),
             )
+
+    def workflow_text(self, run_id: str) -> Optional[str]:
+        """The raw workflow YAML snapshot stored on the run row; None when the run is absent.
+
+        Kept out of `get()` / `_map()` so list and detail payloads do not carry the full YAML
+        document on every query (and the API response models cannot leak it through extra=allow).
+        """
+        with self.pool.acquire() as conn:
+            row = conn.execute(
+                "SELECT workflow_yaml FROM runs WHERE id=%s", (run_id,)).fetchone()
+        if row is None:
+            return None
+        return row["workflow_yaml"] or ""
 
     def get(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self.pool.acquire() as conn:
@@ -286,9 +301,12 @@ class RunRepository:
                 f"UPDATE step_runs SET status='pending', message='Interrupted by restart',"
                 f" owner='', lease_until='', started_at=NULL"
                 f" WHERE status='running' AND run_id IN ({marks})", tuple(orphans))
+            # A run parked at an approval/input gate is `waiting` on purpose and holds no
+            # lease; sweeping it back to `pending` would make its status flicker on every
+            # recovery scan of another instance. Only an interrupted `running` run is re-queued.
             runs = conn.execute(
                 f"UPDATE runs SET status='pending', owner='', lease_until=''"
-                f" WHERE id IN ({marks}) AND status IN ('running','waiting')", tuple(orphans))
+                f" WHERE id IN ({marks}) AND status='running'", tuple(orphans))
         return {"runs": runs.rowcount, "steps": steps.rowcount}
 
     def unfinished(self) -> List[Dict[str, Any]]:
@@ -433,6 +451,7 @@ class RunRepository:
             return None
         d = dict(row)
         d.pop("seq", None)            # identity column, ordering only
+        d.pop("workflow_yaml", None)  # large snapshot; fetched on demand via workflow_text()
         d["params"] = _load(d.pop("params_json", None)) or {}
         return d
 

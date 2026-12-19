@@ -19,6 +19,26 @@ The number is renumbered rather than continued because `3.x` claimed two major v
 never had a public user — a first public release opening at `3.4.5` would make every reader ask what
 they had missed.
 
+### Multi-instance state, snapshots and logs
+
+The database is now the shared source for the workflow snapshot (`runs.workflow_yaml`, m0013) and
+run logs (`run_logs`, m0014), in addition to run state, releases, audit and credentials. Any
+instance can therefore read a run's snapshot, continue a rerun, serve gate input forms, replay its
+logs, download logs and clean it up. `<data_dir>/runs/<run_id>/workflow.yml` and `run.jsonl` remain
+as local caches / fallbacks for rows written before the migrations.
+
+An instance that starts without a run's workspace rebuilds it and restores the run's declared
+artifacts from the configured artifact store (`local` or `gcs`); undeclared temporary files are
+not shared between machines by design. With several machines, set
+`CLEARFLIGHT_ARTIFACT_STORE=gcs`, point every instance at the same database and keys, and keep
+`execution.scheduler_enabled` on only one instance.
+
+Application UIDs (`applications.runner_uid`, m0012) are reconciled automatically by every instance
+at startup and every `execution.app_uid_reconcile_interval` seconds: missing `cf-<app_id>` accounts
+are created, accounts whose UID no longer matches a deleted-then-recreated application are replaced,
+and accounts left by deleted applications are removed. Existing application UIDs and their data
+directories are preserved; the service still has to run as root where privilege drop is enabled.
+
 ### The second key
 
 Application API tokens (`cfc1.…`) are signed with `CLEARFLIGHT_CLIENT_TOKEN_KEY`, which is separate
@@ -146,7 +166,7 @@ old database is self-consistent.
 
 ## Schema reference
 
-PostgreSQL 15+ only (`CLEARFLIGHT_DB_URL`), 25 tables, `schema_version = 10`. There is no SQLite path
+PostgreSQL 15+ only (`CLEARFLIGHT_DB_URL`), 26 tables, `schema_version = 14`. There is no SQLite path
 and no second store: 2.15.0 dropped the alternative before anything was published.
 
 | Migration | Adds |
@@ -161,6 +181,10 @@ and no second store: 2.15.0 dropped the alternative before anything was publishe
 | `m0008_bootstrap_gate` | `system_bootstrap`: a single-row gate so concurrent first registrations yield one system administrator |
 | `m0009_component_build_file` | `components.build_file`: the path of the build file (pom.xml / package.json) read to suggest a release version |
 | `m0010_scm_credential_rename` | `applications.workflow_credential` → `scm_credential` (idempotent `DO` block): the SCM credential now serves workflow sync and the component refs / build-file reader |
+| `m0011_waiting_status` | `waiting` status for parked approval/input gates on `step_runs`, `stage_runs`, `runs` and `releases`; legacy `manual` step rows move to `waiting` |
+| `m0012_app_runner_uid` | `applications.runner_uid` + sequence `applications_runner_uid_seq` + unique index `ux_applications_runner_uid`: one execution UID per application for per-application OS accounts |
+| `m0013_run_workflow_yaml` | `runs.workflow_yaml`: the authoritative run snapshot text (local `workflow.yml` remains a cache/fallback) |
+| `m0014_run_logs` | `run_logs` table + `ix_run_logs_run_ts`: persisted run logs shared across instances, cascading with `runs` |
 
 A schema change is a new file in `clearflight/migrations/`, additive and idempotent
 (`ADD COLUMN IF NOT EXISTS`); `m0001_initial.py` is never edited, because its checksum is what makes

@@ -191,6 +191,13 @@ class Settings:
         "execution.app_uid_min", "CLEARFLIGHT_APP_UID_MIN", 2_000_000))
     app_uid_max: int = field(default_factory=lambda: cf.as_int(
         "execution.app_uid_max", "CLEARFLIGHT_APP_UID_MAX", 2_999_999))
+    # How often each instance reconciles local `cf-<app_id>` accounts against
+    # `applications.runner_uid` (seconds). Startup runs one pass before the scheduler starts,
+    # then the background thread repeats it; `0` disables reconciliation (accounts are then
+    # only created lazily before an application's first run, and stale ones are never swept).
+    app_uid_reconcile_interval: int = field(default_factory=lambda: cf.as_int(
+        "execution.app_uid_reconcile_interval",
+        "CLEARFLIGHT_APP_UID_RECONCILE_INTERVAL", 60))
     # Whether to write /etc/sudoers.d NOPASSWD for the demoted user. Default
     # false: sudo privilege escalation is disallowed.
     configure_sudo: bool = field(default_factory=lambda: cf.as_bool(

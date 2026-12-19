@@ -67,6 +67,7 @@ sudo APP_DIR=/opt/clearflight DATA_DIR=/data/clearflight PORT=8080 ./deploy/inst
 | `CLEARFLIGHT_ARTIFACT_STORE` | Artifact object store: `local` (default) or `gcs` (Google Cloud Storage) |
 | `CLEARFLIGHT_GCS_BUCKET` | The GCS bucket artifacts are uploaded to when `CLEARFLIGHT_ARTIFACT_STORE=gcs` |
 | `CLEARFLIGHT_GCS_PREFIX` | Optional prefix inside the bucket (default: none — objects land under `artifacts/<run>/…`) |
+| `CLEARFLIGHT_APP_UID_RECONCILE_INTERVAL` | Seconds between per-application account reconciliation passes (default 60; `0` disables). Every instance creates missing `cf-<app_id>` accounts, repairs UID mismatches after an application is deleted and recreated, and removes accounts left by deleted applications; a pass also runs at startup |
 | `CLEARFLIGHT_PRE_START_SCRIPT` | Optional path to a pre-start hook (default `/etc/clearflight/pre-start.sh`); sourced (`.`) by `start.sh` before the service starts |
 
 After editing, `systemctl restart clearflight`.
@@ -97,6 +98,18 @@ CLEARFLIGHT_GCS_BUCKET=my-artifacts          # bucket name (no gs://)
 
 The bucket needs no public access; the service account only needs `storage.objects.create`,
 `get` and `delete` on the bucket (or a narrower prefix).
+
+### Multiple replicas
+
+Several instances can share one deployment when they all point at the same PostgreSQL database and
+use the same `CLEARFLIGHT_SECRET_KEY` and `CLEARFLIGHT_CLIENT_TOKEN_KEY`. Workflow snapshots,
+run logs and run state are database rows, and each instance reconciles the local `cf-<app_id>`
+accounts from `applications.runner_uid` at startup and periodically. For machines without a shared
+disk configure `CLEARFLIGHT_ARTIFACT_STORE=gcs` and a bucket; a workspace missing on the executing
+instance is rebuilt and its declared artifacts restored from that store. Undeclared temporary files
+stay node-local. Keep `CLEARFLIGHT_SCHEDULER_ENABLED` on only one instance when schedule triggers
+are used, and give every instance root privileges if `CLEARFLIGHT_DEMOTE` is enabled so it can
+create and drop the per-application accounts.
 
 ### Pre-start hook
 
